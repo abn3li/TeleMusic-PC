@@ -261,6 +261,8 @@ export global App {
     in property <string> dns-own;
     in property <bool> dns-wrong;
     callback set-dns-own(string);
+    in property <bool> twins;               // a Telegram song that can't play plays from YouTube
+    callback set-twins(bool);
     in property <bool> system-font;
     callback set-system-font(bool);
     callback hide-song(int);

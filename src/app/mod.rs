@@ -105,6 +105,10 @@ pub struct Core {
     pub idle: bool,
     pub failures: u32,
     pub link_retry: bool,
+    /// A Telegram song that wouldn't play, so its YouTube copy does, and what was wrong.
+    pub stand_in: Option<(i64, String)>,
+    /// Whether to do that.
+    pub twins: bool,
     pub resume_at: Duration,
     pub links: HashMap<String, AudioLink>,
     pub addons: Addons,
@@ -258,6 +262,8 @@ impl Core {
             idle: false,
             failures: 0,
             link_retry: false,
+            stand_in: None,
+            twins: true,
             resume_at: Duration::ZERO,
             links: HashMap::new(),
             addons,
@@ -372,6 +378,7 @@ impl Core {
         self.normalize = self.on("normalize", false);
         self.autoplay = self.on("autoplay", true);
         self.offline = self.on("offline", false);
+        self.twins = self.on("youtube_copies", true);
         self.translating = self.on("translating", false);
         self.crossfade = self.db.setting("crossfade").and_then(|v| v.parse().ok()).unwrap_or(0).min(12);
         self.keep_albums = self.on("crossfade_keep_albums", true);
@@ -416,6 +423,7 @@ impl Core {
         app.set_dns_names(model(dns::CHOICES.iter().map(|c| c.0).chain([dns::OWN]).map(Into::into).collect()));
         app.set_dns(dns::picked().into());
         app.set_dns_own(self.db.setting("dns_own").unwrap_or_default().into());
+        app.set_twins(self.twins);
         self.wear_font(self.on("system_font", false));
         self.show_lyric_sources();
         self.show_backup_place();
@@ -482,6 +490,11 @@ pub fn connect(ui: &MainWindow) {
     on!(app.on_set_moving_back, |c, v| {
         c.keep("moving_background", v);
         c.app().set_moving_back(v)
+    });
+    on!(app.on_set_twins, |c, v| {
+        c.keep("youtube_copies", v);
+        c.twins = v;
+        c.app().set_twins(v)
     });
     on!(app.on_set_system_font, |c, v| {
         c.keep("system_font", v);

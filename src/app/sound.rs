@@ -107,16 +107,21 @@ impl Core {
     pub fn show_signal(&self) {
         let mut out: Vec<Fact> = vec![];
         let mut add = |name: &str, value: String| out.push(Fact { name: name.into(), value: value.into() });
+        let kind = self
+            .current
+            .as_ref()
+            .map_or_else(String::new, |s| if self.standing_in(s.id) { "AAC".into() } else { kind_of(s) });
         if let (Some(s), Some((rate, channels, device, level))) = (&self.current, self.player.path()) {
             let khz = |r: u32| format!("{} kHz", r as f32 / 1000.0);
             let from = match s.source {
+                Source::Telegram if self.standing_in(s.id) => "YouTube copy of a Telegram song",
                 Source::Telegram => "Telegram",
                 Source::YouTube => "YouTube Music",
                 Source::File => "File on this PC",
             };
             match &self.copy {
                 Some((addon, kind)) => add("Source", format!("{addon}, {kind}")),
-                None => add("Source", format!("{from}, {}", kind_of(s))),
+                None => add("Source", format!("{from}, {kind}")),
             }
             add(
                 "Decoder",
@@ -169,8 +174,8 @@ impl Core {
                 );
             }
         }
-        if let (Some(s), Some((rate, ..))) = (&self.current, self.player.path()) {
-            let kind = self.copy.as_ref().map_or_else(|| kind_of(s), |c| c.1.clone());
+        if let (Some(_), Some((rate, ..))) = (&self.current, self.player.path()) {
+            let kind = self.copy.as_ref().map_or(kind, |c| c.1.clone());
             let rate = if kind.contains("kHz") { String::new() } else { format!(" {} kHz", rate as f32 / 1000.0) };
             self.app().set_quality(format!("{kind}{rate}").into());
         }

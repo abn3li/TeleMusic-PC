@@ -75,6 +75,20 @@ fn match_key(song: i64) -> String {
     format!("on_youtube:{song}")
 }
 
+/// The song's id on YouTube, when a search there finds surely the same recording.
+pub async fn twin(http: &reqwest::Client, song: &Song, known: Option<String>) -> anyhow::Result<String> {
+    if let Some(k) = known {
+        anyhow::ensure!(k != "-", "It isn't on YouTube");
+        return Ok(k);
+    }
+    let mut found = youtube::look_up(http, &format!("{} {}", song.title, song.artist)).await?;
+    found.truncate(8);
+    match pick(song, &found) {
+        Match::Sure(i) => Ok(found.swap_remove(i).key),
+        _ => anyhow::bail!("It wasn't found on YouTube"),
+    }
+}
+
 async fn send(http: reqwest::Client, song: Song, known: Option<String>, liked: bool) -> Outcome {
     let key = match known {
         Some(k) => k,
@@ -156,8 +170,12 @@ impl Core {
     }
 
     /// The song's id on YouTube as found before; "-" when the user said it isn't there.
-    fn on_youtube(&self, id: i64) -> Option<String> {
+    pub fn on_youtube(&self, id: i64) -> Option<String> {
         self.db.setting(&match_key(id))
+    }
+
+    pub fn found_on_youtube(&self, id: i64, key: &str) {
+        _ = self.db.set_setting(&match_key(id), key);
     }
 
     /// Sends the likes that wait, one after another. Called often.

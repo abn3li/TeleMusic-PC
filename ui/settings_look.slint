@@ -280,8 +280,13 @@ export component PlayerPage inherits Page {
         }
         Row {
             d: Icons.wave; hue: 1; text: "Autoplay";
-            note: "When a YouTube song is the last one, similar songs follow"; last: true;
+            note: "When a YouTube song is the last one, similar songs follow";
             Toggle { label: "Autoplay"; on: App.autoplay; toggled(v) => { App.set-autoplay(v); } }
+        }
+        Row {
+            d: Icons.send; hue: 7; text: "YouTube Copies of Telegram Songs";
+            note: "When Telegram can't play a song, the same one on YouTube Music plays"; last: true;
+            Toggle { label: "YouTube copies"; on: App.twins; toggled(v) => { App.set-twins(v); } }
         }
     }
 }

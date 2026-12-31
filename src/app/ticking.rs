@@ -51,6 +51,10 @@ impl Core {
                 _ = s.path.map(std::fs::remove_file);
                 _ = self.db.set_file(s.id, None, false);
             }
+            // Without a sound device another copy won't sound either.
+            if now.no_device {
+                self.stand_in = self.current.as_ref().map(|s| (s.id, e.clone()));
+            }
             self.failed(e);
             return;
         }

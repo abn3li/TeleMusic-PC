@@ -5,6 +5,7 @@
 Most of what the first beta was missing from TeleMusic for Android.
 
 ### New
+- **YouTube copies**: when Telegram can't play a song, the same one on YouTube Music plays. You can turn this off in Settings › Player
 - **Playlist covers**: pick one of the playlist's own songs' covers, or a picture of yours
 - **Find Lyrics**: the search button beside the lyrics shows what each source has, and takes a title and artist you type. Settings › Lyrics chooses which sources are asked
 - **Not Interested**: right-click a song or a card on Home when you're signed in to YouTube Music

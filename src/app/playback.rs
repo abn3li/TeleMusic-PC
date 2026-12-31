@@ -30,6 +30,7 @@ impl Core {
         match self.queue.current().and_then(|id| self.db.song(id)) {
             Some(song) => {
                 self.link_retry = false;
+                self.stand_in = None;
                 self.start(song, Duration::ZERO);
             }
             None => self.stop(),
@@ -60,11 +61,13 @@ impl Core {
         let level = self.level(song.id);
         self.show_current(changed);
 
-        let better = self.wants_better(&song).then(|| self.addons.asker());
+        let standing = self.standing_in(song.id);
+        let better = (!standing && self.wants_better(&song)).then(|| self.addons.asker());
         // A copy already found is played instead of a kept original; one still to be found is
         // for the next time. A copy whose addon is gone gives way to the original.
         let kept = song.path.as_ref().filter(|p| {
-            Path::new(p).is_file()
+            !standing
+                && Path::new(p).is_file()
                 && if addons::is_copy(p) {
                     better.is_some() || self.offline
                 } else {
@@ -94,6 +97,9 @@ impl Core {
         if self.offline {
             self.failed("Offline Mode is on".into());
             return;
+        }
+        if standing {
+            return self.start_twin(song, from, level);
         }
         let dest = self.data.join("cache").join(format!("{}.{}", song.id, extension(&song)));
         let origin = self.origin(&song);
@@ -132,6 +138,38 @@ impl Core {
             });
             if let Err(e) = result {
                 c.failed(format!("{e:#}"));
+            }
+        });
+    }
+
+    /// Whether this Telegram song plays its YouTube copy now.
+    pub fn standing_in(&self, id: i64) -> bool {
+        self.stand_in.as_ref().is_some_and(|s| s.0 == id)
+    }
+
+    /// Plays the song's YouTube copy. The copy isn't kept as the song's own file: next time
+    /// Telegram is asked again.
+    fn start_twin(&mut self, song: Song, from: Duration, level: f32) {
+        let (ticket, id, http) = (self.ticket, song.id, self.http.clone());
+        let known = self.on_youtube(id);
+        let dest = self.data.join("cache").join(format!("{id}.youtube.m4a"));
+        let work = async move {
+            let key = super::likes::twin(&http, &song, known).await?;
+            let link = youtube::audio_link(&http, &key).await?;
+            let file = stream::YouTubeFile::new(http, key.clone(), link);
+            // Once it's whole its name goes; what plays still reads it to the end.
+            anyhow::Ok((key, stream::open(stream::Origin::YouTube(file), dest, |p| _ = std::fs::remove_file(p)).await?))
+        };
+        self.spawn(work, move |c, r| {
+            if let Ok((key, _)) = &r {
+                c.found_on_youtube(id, key);
+            }
+            if c.ticket != ticket {
+                return;
+            }
+            match r.and_then(|(_, stream)| c.player.play(Input::Stream(stream), "m4a", from, level)) {
+                Ok(()) => c.toast("Telegram couldn't play this song, so this is its YouTube copy"),
+                Err(e) => c.failed(format!("{e:#}")),
             }
         });
     }
@@ -193,6 +231,18 @@ impl Core {
             }
             return;
         }
+        // The same song on YouTube goes on from the same place.
+        if song.source == Source::Telegram && self.twins && !self.offline && !self.standing_in(song.id) {
+            self.stand_in = Some((song.id, why));
+            let at = self.resume_at;
+            self.start(song, at);
+            if paused {
+                self.set_playing(false);
+            }
+            return;
+        }
+        // What was wrong in the first place says more than why its copy failed too.
+        let why = self.stand_in.take().filter(|s| s.0 == song.id).map_or(why, |s| s.1);
         self.failures += 1;
         self.handing_over = None;
         self.toast(format!("Couldn't play {}: {why}", song.title));
@@ -236,6 +286,7 @@ impl Core {
             match self.current.clone().filter(|_| !at.is_zero()) {
                 Some(song) => {
                     self.link_retry = false;
+                    self.stand_in = None;
                     self.start(song, at)
                 }
                 None => self.start_current(),
