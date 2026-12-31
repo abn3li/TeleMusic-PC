@@ -120,6 +120,9 @@ pub struct Core {
     pub lines: Vec<lyrics::Line>,
     pub view: View,
     pub back: Vec<View>,
+    /// What each source gave in Find Lyrics.
+    pub lyric_finds: Vec<Option<crate::words::Lyrics>>,
+    pub lyric_turn: u64,
     /// Goes up with every page opened, for the same reason as `ticket`.
     pub visit: u64,
     pub sort: Sort,
@@ -265,6 +268,8 @@ impl Core {
             lines: vec![],
             view: View::Home,
             back: vec![],
+            lyric_finds: vec![],
+            lyric_turn: 0,
             visit: 0,
             sort: Sort::Added,
             filter: String::new(),
@@ -409,6 +414,7 @@ impl Core {
         app.set_dns(dns::picked().into());
         app.set_dns_own(self.db.setting("dns_own").unwrap_or_default().into());
         self.wear_font(self.on("system_font", false));
+        self.show_lyric_sources();
         self.show_backup_place();
         app.set_cache_limit(self.cache_limit as i32);
         app.set_language(self.language_name().into());

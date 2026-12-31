@@ -47,7 +47,7 @@ Every service sees your internet address, as with any site you open.
 ## Turning things off
 
 - **Settings › Player**: Moving Covers
-- **Settings › Lyrics**: Translation
+- **Settings › Lyrics**: Translation, and each lyrics source
 - **Settings › YouTube Music**: what goes to your account, history included
 - **Settings › About**: Look for Updates
 - **Settings**: Offline Mode, which uses no internet at all

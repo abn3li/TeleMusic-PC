@@ -544,6 +544,10 @@ export component NowPlaying inherits Rectangle {
                     clicked => { App.lyrics-again(); }
                 }
                 if !App.sharing: Chip {
+                    d: Icons.search; label: "Find lyrics";
+                    clicked => { App.lyrics-find-open(); }
+                }
+                if !App.sharing: Chip {
                     d: Icons.album; label: "Vinyl"; on: App.vinyl;
                     clicked => { App.set-vinyl(!App.vinyl); }
                 }

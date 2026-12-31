@@ -3,7 +3,7 @@ import { App } from "state.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Bar, Field, Pill, Toggle } from "parts.slint";
-import { Group, Note, Page, Row } from "settings_parts.slint";
+import { Group, GroupTitle, Note, Page, Row } from "settings_parts.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // A small window in a theme's colours.
@@ -317,7 +317,15 @@ export component LyricsPage inherits Page {
             }
         }
     }
+    GroupTitle { text: "WHERE LYRICS COME FROM"; }
+    Group {
+        pad: 4px;
+        for s[i] in App.lyric-sources: Row {
+            d: Icons.lyrics; hue: mod(i, 8); text: s.name; note: s.note; last: i == App.lyric-sources.length - 1;
+            Toggle { label: s.name; on: s.on; toggled(v) => { App.set-lyric-source(s.name, v); } }
+        }
+    }
     Note {
-        text: "Lyrics come from lrc.red, BetterLyrics, LyricsPlus, LRCLIB, KuGou, YouTube Music and lyrics.ovh, then your addons. They're told the song's name, artist and length. If they're early or late, move them with − and + beside the lyrics. Each song keeps its own timing.";
+        text: "The best lyrics found are used, then your addons'. To pick them by hand, use the search button beside the lyrics. The sources are told the song's name, artist and length. If they're early or late, move them with − and + beside the lyrics. Each song keeps its own timing.";
     }
 }

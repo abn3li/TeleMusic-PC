@@ -17,6 +17,17 @@ pub type Lyrics = (String, String);
 /// What a source said: None when it never got through.
 type Said = Option<Option<Lyrics>>;
 
+/// The sources, the best first, and what they give.
+pub const SOURCES: [(&str, &str); 7] = [
+    ("lrc.red", "Word by word"),
+    ("BetterLyrics", "Word by word when it has it"),
+    ("LyricsPlus", "Word by word when it has it"),
+    ("KuGou", "Line by line"),
+    ("LRCLIB", "Line by line when it has it"),
+    ("YouTube Music", "Plain text"),
+    ("lyrics.ovh", "Plain text"),
+];
+
 const BROWSER: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 /// No song has words this long, in bytes.
@@ -57,18 +68,19 @@ impl Asked {
 }
 
 /// None when no source has it. An error when one that couldn't be reached might.
-pub async fn find(http: &reqwest::Client, song: &Wanted) -> Result<Option<Lyrics>> {
+/// Only the sources that are `on` are asked, by their place in `SOURCES`.
+pub async fn find(http: &reqwest::Client, song: &Wanted, on: [bool; 7]) -> Result<Option<Lyrics>> {
     let w = tidy(song);
     macro_rules! ask {
-        ($wait:expr, $source:ident) => {{
+        ($wait:expr, $source:ident, $at:expr) => {{
             let (http, w) = (http.clone(), w.clone());
-            ask($wait, async move { $source(&http, &w).await })
+            ask($wait, async move { if on[$at] { $source(&http, &w).await } else { Some(None) } })
         }};
     }
     let (mut red, mut better, mut plus) =
-        (ask!(WORD_WAIT, lrc_red), ask!(WORD_WAIT, better_lyrics), ask!(WORD_WAIT, lyrics_plus));
-    let (mut lib, mut kugou) = (ask!(LINE_WAIT, lrclib), ask!(LINE_WAIT, kugou));
-    let (mut yt, mut ovh) = (ask!(LINE_WAIT, youtube_music), ask!(LINE_WAIT, lyrics_ovh));
+        (ask!(WORD_WAIT, lrc_red, 0), ask!(WORD_WAIT, better_lyrics, 1), ask!(WORD_WAIT, lyrics_plus, 2));
+    let (mut lib, mut kugou) = (ask!(LINE_WAIT, lrclib, 4), ask!(LINE_WAIT, kugou, 3));
+    let (mut yt, mut ovh) = (ask!(LINE_WAIT, youtube_music, 5), ask!(LINE_WAIT, lyrics_ovh, 6));
 
     let mut missed = false;
     let mut answer = |s: Said| {
@@ -129,6 +141,38 @@ pub async fn find(http: &reqwest::Client, song: &Wanted) -> Result<Option<Lyrics
         bail!("some sources didn't answer");
     }
     Ok(None)
+}
+
+/// What one source has, by its place in `SOURCES`. None: it didn't answer.
+pub async fn ask_one(http: &reqwest::Client, song: &Wanted, at: usize) -> Option<Option<Lyrics>> {
+    let w = tidy(song);
+    let work = async {
+        match at {
+            0 => lrc_red(http, &w).await,
+            1 => better_lyrics(http, &w).await,
+            2 => lyrics_plus(http, &w).await,
+            3 => kugou(http, &w).await,
+            4 => lrclib(http, &w).await,
+            5 => youtube_music(http, &w).await,
+            _ => lyrics_ovh(http, &w).await,
+        }
+    };
+    tokio::time::timeout(LINE_WAIT, work).await.ok().flatten()
+}
+
+/// "Word by word, 40 lines".
+pub fn describe(l: &Lyrics) -> String {
+    let kind = if has_words(&l.1) {
+        "Word by word"
+    } else if l.1.is_empty() {
+        "Plain text"
+    } else {
+        "Line by line"
+    };
+    match lyrics::parse(&l.0, &l.1).iter().filter(|l| !l.text.trim().is_empty()).count() {
+        1 => format!("{kind}, 1 line"),
+        n => format!("{kind}, {n} lines"),
+    }
 }
 
 fn has_words(timed: &str) -> bool {
@@ -632,6 +676,13 @@ mod tests {
     }
 
     #[test]
+    fn says_what_was_found() {
+        assert_eq!(describe(&("a\nb".into(), String::new())), "Plain text, 2 lines");
+        assert_eq!(describe(&(String::new(), "[00:01.00]x".into())), "Line by line, 1 line");
+        assert_eq!(describe(&(String::new(), "[00:01.000]<00:01.000>x<00:02.000>".into())), "Word by word, 1 line");
+    }
+
+    #[test]
     fn tells_songs_apart() {
         assert!(same_words("red kite in the sky", Some("a red kite, the sky"), "Kite"));
         assert!(!same_words("completely other text here", Some("a red kite, the sky"), "Kite"));
@@ -678,7 +729,7 @@ mod tests {
                 size(g)
             );
             let t = std::time::Instant::now();
-            let Ok(Some(l)) = find(&http, &w).await else {
+            let Ok(Some(l)) = find(&http, &w, [true; 7]).await else {
                 println!("  none, {:?}", t.elapsed());
                 continue;
             };

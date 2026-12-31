@@ -6,6 +6,7 @@ Most of what the first beta was missing from TeleMusic for Android.
 
 ### New
 - **Playlist covers**: pick one of the playlist's own songs' covers, or a picture of yours
+- **Find Lyrics**: the search button beside the lyrics shows what each source has, and takes a title and artist you type. Settings › Lyrics chooses which sources are asked
 - **YouTube links**: paste one into Search to play the song or open the playlist, album or artist
 - **Spotify albums**: the ones you saved, once you're signed in with your Client ID
 - **DNS** at an address of your own, encrypted or plain

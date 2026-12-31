@@ -5,7 +5,7 @@ import { Icons } from "icons.slint";
 import { Field, Icon, Pill, Round } from "parts.slint";
 import { Home, Shelves } from "home.slint";
 import { CardGrid, CardList, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs } from "library.slint";
-import { CoverDialog,
+import { CoverDialog, LyricsDialog,
     AddonDialog, CrashDialog, EditDialog, InfoDialog, PlaylistDialog, RenameDialog, SameDialog, ShareDialog, UpdateDialog, WelcomeDialog, YouTubeDeleteDialog
 } from "dialogs.slint";
 import { NowPlaying, PlayerBar } from "player.slint";
@@ -284,6 +284,7 @@ export component MainWindow inherits Window {
         if App.dialog == "crash": CrashDialog { width: 100%; height: 100%; }
         if App.dialog == "update": UpdateDialog { width: 100%; height: 100%; }
         if App.dialog == "cover": CoverDialog { width: 100%; height: 100%; }
+        if App.dialog == "lyrics": LyricsDialog { width: 100%; height: 100%; }
         if App.dialog == "info": InfoDialog { width: 100%; height: 100%; }
         if App.toast != "": Rectangle {
             y: parent.height - 176px;

@@ -3,11 +3,11 @@ use super::radio::company;
 use super::rows::{model, row};
 use super::{Core, with};
 use crate::{
-    App, LyricLine, LyricWord, art,
+    App, LyricLine, LyricSource, LyricWord, art,
     db::{Song, Source},
     lyrics, words,
 };
-use slint::Image;
+use slint::{Image, Model};
 use std::time::Duration;
 
 pub fn app_lyrics(app: &App, lines: &[lyrics::Line], others: &[String]) {
@@ -155,9 +155,10 @@ impl Core {
             seconds: song.duration,
             video: (song.source == Source::YouTube).then(|| song.key.clone()),
         };
+        let on = self.lyric_sources();
         let addons = self.addons.gives_lyrics().then(|| self.addons.asker());
         let work = async move {
-            let found = words::find(&http, &wanted).await;
+            let found = words::find(&http, &wanted, on).await;
             match addons {
                 Some(a) if !matches!(found, Ok(Some(_))) => a.lyrics(&title, &artist).await.map(Some).map_or(found, Ok),
                 _ => found,
@@ -183,6 +184,98 @@ impl Core {
                 Err(_) => c.app().set_lyrics_note("Couldn't look for lyrics.".into()),
             }
         });
+    }
+
+    /// Which of the lyrics sources are asked.
+    fn lyric_sources(&self) -> [bool; 7] {
+        let off: Vec<String> =
+            self.db.setting("lyrics_off").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        words::SOURCES.map(|s| !off.iter().any(|o| o == s.0))
+    }
+
+    pub fn show_lyric_sources(&self) {
+        let rows = words::SOURCES.iter().zip(self.lyric_sources());
+        self.app().set_lyric_sources(model(
+            rows.map(|(s, on)| LyricSource { name: s.0.into(), note: s.1.into(), on }).collect(),
+        ));
+    }
+
+    fn set_lyric_source(&mut self, name: &str, on: bool) {
+        let now = words::SOURCES.iter().zip(self.lyric_sources());
+        let off: Vec<&str> = now.filter(|(s, was)| !(if s.0 == name { on } else { *was })).map(|(s, _)| s.0).collect();
+        _ = self.db.set_setting("lyrics_off", &serde_json::to_string(&off).unwrap_or_default());
+        self.show_lyric_sources();
+    }
+
+    /// Opens Find Lyrics and asks every source at once.
+    fn lyrics_find_open(&mut self) {
+        let Some(song) = self.current.clone() else { return };
+        let app = self.app();
+        app.set_edit_title(song.title.as_str().into());
+        app.set_edit_artist(if song.artist == "Unknown artist" { "".into() } else { song.artist.as_str().into() });
+        app.set_dialog("lyrics".into());
+        self.lyrics_find();
+    }
+
+    /// Asks for the typed title and artist. A source switched off in Settings is asked too:
+    /// here the user picks by hand.
+    fn lyrics_find(&mut self) {
+        let Some(song) = self.current.clone() else { return };
+        let app = self.app();
+        let (title, artist) = (app.get_edit_title().trim().to_owned(), app.get_edit_artist().trim().to_owned());
+        if title.is_empty() {
+            return;
+        }
+        let note = if self.offline { "Offline Mode is on" } else { "Looking..." };
+        app.set_lyric_finds(model(
+            words::SOURCES.iter().map(|s| LyricSource { name: s.0.into(), note: note.into(), on: false }).collect(),
+        ));
+        self.lyric_turn += 1;
+        self.edited = song.id;
+        self.lyric_finds = vec![None; words::SOURCES.len()];
+        if self.offline {
+            return;
+        }
+        // Words typed by hand name another song than the one this video is.
+        let same = title == song.title && artist == song.artist;
+        let wanted = words::Wanted {
+            title,
+            artist,
+            seconds: song.duration,
+            video: (same && song.source == Source::YouTube).then(|| song.key.clone()),
+        };
+        let turn = self.lyric_turn;
+        for at in 0..words::SOURCES.len() {
+            let (http, wanted) = (self.http.clone(), wanted.clone());
+            self.spawn(async move { words::ask_one(&http, &wanted, at).await }, move |c, said| {
+                if c.lyric_turn != turn {
+                    return;
+                }
+                let note = match &said {
+                    None => "Didn't answer".into(),
+                    Some(None) => "Nothing for this song".into(),
+                    Some(Some(l)) => words::describe(l),
+                };
+                let found = said.flatten();
+                c.app().get_lyric_finds().set_row_data(
+                    at,
+                    LyricSource { name: words::SOURCES[at].0.into(), note: note.into(), on: found.is_some() },
+                );
+                c.lyric_finds[at] = found;
+            });
+        }
+    }
+
+    fn lyrics_take(&mut self, at: usize) {
+        let Some((plain, synced)) = self.lyric_finds.get(at).cloned().flatten() else { return };
+        self.app().set_dialog("".into());
+        let id = self.edited;
+        _ = self.db.set_lyrics(id, &plain, &synced);
+        if self.current.as_ref().is_some_and(|s| s.id == id) {
+            self.app().set_lyrics_looking(false);
+            self.lines = lyrics::parse(&plain, &synced);
+            self.show_lines();
+        }
     }
 
     pub fn language_name(&self) -> &'static str {
@@ -249,6 +342,10 @@ pub fn connect(app: &App) {
             c.load_lyrics(&s, true)
         }
     });
+    on!(app.on_set_lyric_source, |c, name, v| c.set_lyric_source(&name, v));
+    on!(app.on_lyrics_find_open, |c| c.lyrics_find_open());
+    on!(app.on_lyrics_find, |c| c.lyrics_find());
+    on!(app.on_lyrics_take, |c, i| c.lyrics_take(i as usize));
     on!(app.on_set_by_word, |c, v| {
         c.app().set_by_word(v);
         _ = c.db.set_setting("by_word", if v { "1" } else { "0" });

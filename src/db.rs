@@ -368,6 +368,10 @@ impl Db {
     }
 
     pub fn set_lyrics(&self, song: i64, plain: &str, synced: &str) -> Result<()> {
+        // Translations belong to the words they were made from.
+        if self.lyrics(song).is_some_and(|l| (l.0.as_str(), l.1.as_str()) != (plain, synced)) {
+            self.0.execute("DELETE FROM translations WHERE song=?1", [song])?;
+        }
         self.0.execute("INSERT OR REPLACE INTO lyrics VALUES(?1,?2,?3)", params![song, plain, synced])?;
         Ok(())
     }
@@ -520,6 +524,18 @@ mod tests {
         assert_eq!((d.playlists().unwrap()[0].3.as_str(), d.playlist_cover(1).as_str()), ("file:b", "file:b"));
         d.set_playlist_cover(1, "").unwrap();
         assert_eq!(d.playlists().unwrap()[0].3, "http://a");
+    }
+
+    #[test]
+    fn new_words_drop_the_old_translation() {
+        let d = db();
+        let s = d.upsert(Source::YouTube, &new("v", "x"), true).unwrap();
+        d.set_lyrics(s, "one", "").unwrap();
+        d.set_translation(s, "ar", &["واحد".into()]).unwrap();
+        d.set_lyrics(s, "one", "").unwrap();
+        assert!(d.translation(s, "ar").is_some());
+        d.set_lyrics(s, "two", "").unwrap();
+        assert!(d.translation(s, "ar").is_none());
     }
 
     #[test]

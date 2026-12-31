@@ -10,6 +10,7 @@ export struct Card {
     pinned: bool
 }
 export struct Shelf { title: string, songs: [SongRow], cards: [Card] }
+export struct LyricSource { name: string, note: string, on: bool }
 export struct SpotifyRow { name: string, count: string }
 export struct LyricWord { text: string, from: int, to: int }
 export struct LyricLine { text: string, rtl: bool, other: string, other-rtl: bool, words: [LyricWord], picked: bool }
@@ -155,6 +156,12 @@ export global App {
     callback lyric-clicked(int);
     in property <bool> lyrics-looking;
     callback lyrics-again();
+    in property <[LyricSource]> lyric-sources; // which are asked
+    callback set-lyric-source(string, bool);
+    in property <[LyricSource]> lyric-finds;   // what each gave; on when it has some
+    callback lyrics-find-open();
+    callback lyrics-find();
+    callback lyrics-take(int);
     in property <bool> by-word: true;
     callback set-by-word(bool);
     in property <bool> word-motion: true;
