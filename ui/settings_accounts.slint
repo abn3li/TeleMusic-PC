@@ -223,6 +223,30 @@ export component YouTubePage inherits Page {
                 toggled(v) => { App.set-yt-likes-telegram(v); }
             }
         }
+        if App.yt-likes: Row {
+            d: Icons.star; hue: 2; text: "Take Likes Back Too";
+            note: "Off, a like taken back here stays on YouTube";
+            Toggle { label: "Take likes back too"; on: App.yt-unlikes; toggled(v) => { App.set-yt-unlikes(v); } }
+        }
+        Row {
+            d: Icons.star; hue: 4; text: "Songs You Liked Before";
+            note: "Likes the YouTube songs in your Liked Songs on your account";
+            Pill { text: "Like Them..."; clicked => { App.ask-old-likes(); } }
+        }
+        Row {
+            d: Icons.library; hue: 6; text: "Show Your YouTube Library";
+            note: "The playlists, albums and artists saved on your account appear in Library";
+            Toggle { label: "Show your YouTube library"; on: App.yt-shown; toggled(v) => { App.set-yt-shown(v); } }
+        }
+        Row {
+            d: Icons.list; hue: 0; text: "New YouTube Playlists"; note: "Who can see them";
+            HorizontalLayout {
+                spacing: 6px;
+                for p in [{ id: "PRIVATE", name: "Only Me" }, { id: "UNLISTED", name: "With Link" }, { id: "PUBLIC", name: "Everyone" }]: Pill {
+                    text: p.name; on: App.yt-privacy == p.id; clicked => { App.set-yt-privacy(p.id); }
+                }
+            }
+        }
         Row {
             d: Icons.clock; hue: 5; text: "Add to YouTube History";
             note: "YouTube songs heard for 30 seconds count there, and shape your Home"; last: true;

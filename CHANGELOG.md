@@ -8,6 +8,7 @@ Most of what the first beta was missing from TeleMusic for Android.
 - **Playlist covers**: pick one of the playlist's own songs' covers, or a picture of yours
 - **Find Lyrics**: the search button beside the lyrics shows what each source has, and takes a title and artist you type. Settings › Lyrics chooses which sources are asked
 - **Not Interested**: right-click a song or a card on Home when you're signed in to YouTube Music
+- **YouTube sync**: choose who can see new playlists, whether your YouTube library shows and whether taking a like back counts there. You can also like your older songs all at once
 - **YouTube links**: paste one into Search to play the song or open the playlist, album or artist
 - **Spotify albums**: the ones you saved, once you're signed in with your Client ID
 - **DNS** at an address of your own, encrypted or plain

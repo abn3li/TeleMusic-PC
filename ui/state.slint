@@ -213,6 +213,15 @@ export global App {
     callback set-yt-likes(bool);
     in property <bool> yt-likes-telegram;
     callback set-yt-likes-telegram(bool);
+    in property <bool> yt-unlikes;
+    callback set-yt-unlikes(bool);
+    in property <bool> yt-shown;            // the account's playlists, albums and artists
+    callback set-yt-shown(bool);
+    in property <string> yt-privacy;        // PRIVATE, UNLISTED, PUBLIC
+    callback set-yt-privacy(string);
+    in property <int> old-likes;
+    callback ask-old-likes();
+    callback send-old-likes();
     in property <SongRow> same-mine;         // "Is this the same song?"
     in property <SongRow> same-found;
     callback same-answer(bool);
@@ -286,7 +295,7 @@ export global App {
     callback set-library-view(string);
     in property <bool> round-art;
 
-    in-out property <string> dialog;         // "", playlist, edit, info, addon, same, welcome, crash, update
+    in-out property <string> dialog;         // "", playlist, edit, info, addon, same, welcome, crash, update, cover, lyrics, old-likes
     in-out property <int> dialog-song;       // 0: none, -1: the selected ones
     in-out property <string> edit-title;
     in-out property <string> edit-artist;

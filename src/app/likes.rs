@@ -5,7 +5,7 @@ use super::{Core, with};
 use crate::{
     App, account,
     addons::same_song,
-    db::{NewSong, Song, Source},
+    db::{Filter, NewSong, Song, Sort, Source},
     youtube,
 };
 use std::{
@@ -15,6 +15,8 @@ use std::{
 
 /// Until the next try when YouTube couldn't be reached.
 const AGAIN: Duration = Duration::from_secs(60);
+/// Between two likes of many.
+const PACE: Duration = Duration::from_millis(500);
 /// Two recordings of a song may differ this many seconds in length.
 const NEAR: i64 = 5;
 
@@ -22,10 +24,14 @@ const NEAR: i64 = 5;
 pub struct State {
     /// Telegram songs too.
     pub telegram: bool,
+    /// A like taken back here is taken back there.
+    pub take_back: bool,
     /// (song, liked), the oldest first.
     waiting: VecDeque<(i64, bool)>,
     sending: bool,
     rest: Option<Instant>,
+    /// The user knows YouTube couldn't be reached.
+    unreached: bool,
     /// Songs found on YouTube that may be the liked one.
     asks: VecDeque<(i64, NewSong)>,
     asking: bool,
@@ -95,6 +101,8 @@ impl Core {
     pub fn open_likes(&mut self) {
         self.likes.telegram = self.on("youtube_likes_telegram", true);
         self.app().set_yt_likes_telegram(self.likes.telegram);
+        self.likes.take_back = self.on("youtube_unlikes", true);
+        self.app().set_yt_unlikes(self.likes.take_back);
         let kept = self.db.setting("youtube_waiting").and_then(|v| serde_json::from_str(&v).ok());
         self.likes.waiting = kept.unwrap_or_default();
     }
@@ -124,9 +132,11 @@ impl Core {
         _ = self.db.set_liked(id, liked);
         self.changed(id);
         let goes = match song.source {
-            Source::YouTube => true,
+            Source::YouTube => liked || self.likes.take_back,
             // Taking back means something only for a like that was sent.
-            Source::Telegram => self.likes.telegram && (liked || self.on_youtube(id).is_some_and(|k| k != "-")),
+            Source::Telegram => {
+                self.likes.telegram && (liked || self.likes.take_back && self.on_youtube(id).is_some_and(|k| k != "-"))
+            }
             Source::File => false,
         };
         if !self.account.likes || !account::signed_in() {
@@ -169,9 +179,12 @@ impl Core {
             if c.account.turn != turn {
                 return;
             }
+            if !matches!(r, Outcome::Unreached) {
+                c.likes.unreached = false;
+            }
             match r {
                 Outcome::Unreached => {
-                    if c.likes.rest.is_none() {
+                    if !std::mem::replace(&mut c.likes.unreached, true) {
                         c.toast("Couldn't reach YouTube. The like goes there later.");
                     }
                     c.likes.rest = Some(Instant::now() + AGAIN);
@@ -191,10 +204,42 @@ impl Core {
                 Outcome::NotThere => c.toast(format!("{} isn't on YouTube Music. The like is kept here.", song.title)),
                 Outcome::Refused => c.toast("YouTube didn't take the like. It's kept here."),
             }
-            c.likes.rest = None;
             c.like_done(id, liked);
+            // A long list goes at a pace YouTube doesn't mind.
+            c.likes.rest = (c.likes.waiting.len() > 3).then(|| Instant::now() + PACE);
             c.send_likes();
         });
+    }
+
+    /// The liked YouTube songs, from before their likes went to the account.
+    fn old_likes(&self) -> Vec<i64> {
+        let liked = self.db.songs(Filter::Liked, Sort::Added).unwrap_or_default();
+        let waiting = |id| self.likes.waiting.iter().any(|w| w.0 == id);
+        // The oldest first, so the account lists them in the same order.
+        liked.iter().rev().filter(|s| s.source == Source::YouTube && !waiting(s.id)).map(|s| s.id).collect()
+    }
+
+    fn ask_old_likes(&mut self) {
+        match self.old_likes().len() {
+            0 => self.toast("None of your liked songs are from YouTube"),
+            n => {
+                self.app().set_old_likes(n as i32);
+                self.app().set_dialog("old-likes".into());
+            }
+        }
+    }
+
+    fn send_old_likes(&mut self) {
+        self.app().set_dialog("".into());
+        let songs = self.old_likes();
+        self.toast(format!(
+            "Liking {} on YouTube",
+            if songs.len() == 1 { "1 song".into() } else { format!("{} songs", songs.len()) }
+        ));
+        self.likes.waiting.extend(songs.into_iter().map(|id| (id, true)));
+        self.keep_waiting();
+        self.likes.rest = None;
+        self.send_likes();
     }
 
     /// Unless it changed meanwhile, this like needs nothing more.
@@ -254,6 +299,13 @@ pub fn connect(app: &App) {
         }
     });
     on!(app.on_same_answer, |c, yes| c.same_answer(yes));
+    on!(app.on_ask_old_likes, |c| c.ask_old_likes());
+    on!(app.on_send_old_likes, |c| c.send_old_likes());
+    on!(app.on_set_yt_unlikes, |c, v| {
+        c.keep("youtube_unlikes", v);
+        c.likes.take_back = v;
+        c.app().set_yt_unlikes(v)
+    });
     on!(app.on_set_yt_likes_telegram, |c, v| {
         c.keep("youtube_likes_telegram", v);
         c.likes.telegram = v;

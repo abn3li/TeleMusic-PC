@@ -382,3 +382,16 @@ export component LyricsDialog inherits Dialog {
         Pill { text: "Close"; clicked => { App.dialog = ""; } }
     }
 }
+
+export component OldLikesDialog inherits Dialog {
+    title: App.old-likes == 1 ? "Like 1 song on YouTube?" : "Like " + App.old-likes + " songs on YouTube?"; wide: 440px;
+    Text {
+        text: "The YouTube songs you liked here are added to Liked Songs in " + App.yt-name + ". It goes on in the background.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Like"; on: true; clicked => { App.send-old-likes(); } }
+    }
+}

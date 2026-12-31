@@ -205,11 +205,17 @@ async fn ask(folder: PathBuf, colours: [String; 3]) -> Result<Option<Session>> {
     Ok(Some(serde_json::from_value(v["session"].clone()).context("The sign-in window gave no session")?))
 }
 
+const PRIVACY: [&str; 3] = ["PRIVATE", "UNLISTED", "PUBLIC"];
+
 #[derive(Default)]
 pub struct State {
     /// Goes up when the account changes, so an answer for the one before is dropped.
     pub turn: u64,
     pub likes: bool,
+    /// The account's playlists, albums and artists show in Library.
+    pub shown: bool,
+    /// Who can see a new playlist: PRIVATE, UNLISTED or PUBLIC.
+    pub privacy: String,
     checking: bool,
     /// How many times in a row YouTube knew nobody by the session, and when to ask again.
     doubts: usize,
@@ -236,6 +242,11 @@ impl Core {
         self.app().set_yt_likes(self.account.likes);
         self.account.history = self.db.setting("youtube_history").as_deref() != Some("0");
         self.app().set_yt_history(self.account.history);
+        self.account.shown = self.on("youtube_library", true);
+        self.app().set_yt_shown(self.account.shown);
+        let kept = self.db.setting("youtube_privacy").filter(|p| PRIVACY.contains(&p.as_str()));
+        self.account.privacy = kept.unwrap_or_else(|| PRIVACY[0].into());
+        self.app().set_yt_privacy(self.account.privacy.as_str().into());
         // Left by a crash.
         for f in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
             if f.file_name().to_string_lossy().starts_with(COOKIE_FILE) {
@@ -419,7 +430,7 @@ impl Core {
             "Albums" => &l.albums,
             _ => &l.artists,
         };
-        if self.offline { vec![] } else { cards.iter().cloned().map(card).collect() }
+        if self.offline || !self.account.shown { vec![] } else { cards.iter().cloned().map(card).collect() }
     }
 
     fn show_yt_playlists(&self) {
@@ -522,10 +533,14 @@ impl Core {
     pub fn yt_new_playlist(&mut self, name: String, song: i32) {
         let (ids, http) = (self.yt_ids(self.meant(song)), self.http.clone());
         self.select_none();
-        let title = name.clone();
-        self.yt_change(async move { youtube::playlist_create(&http, &title, &ids.await).await }, move |c, _| {
-            c.toast(format!("Created {name} on YouTube, private"))
-        });
+        let (title, privacy) = (name.clone(), self.account.privacy.clone());
+        let seen = match privacy.as_str() {
+            "PUBLIC" => "everyone can see it",
+            "UNLISTED" => "for anyone with the link",
+            _ => "private",
+        };
+        let work = async move { youtube::playlist_create(&http, &title, &ids.await, &privacy).await };
+        self.yt_change(work, move |c, _| c.toast(format!("Created {name} on YouTube, {seen}")));
     }
 
     pub fn yt_take_out(&mut self, song: i64) {
@@ -596,6 +611,23 @@ pub fn connect(ui: &crate::MainWindow) {
     app.on_yt_delete(|| _ = with(|c| c.yt_delete()));
     app.on_yt_new_playlist(|name, song| _ = with(|c| c.yt_new_playlist(name.trim().to_owned(), song)));
     app.on_yt_save(|| _ = with(|c| c.yt_save()));
+    app.on_set_yt_shown(|on| {
+        with(|c| {
+            c.account.shown = on;
+            c.keep("youtube_library", on);
+            c.app().set_yt_shown(on);
+            c.show_counts();
+        });
+    });
+    app.on_set_yt_privacy(|p| {
+        with(|c| {
+            if PRIVACY.contains(&p.as_str()) {
+                _ = c.db.set_setting("youtube_privacy", &p);
+                c.account.privacy = p.to_string();
+                c.app().set_yt_privacy(p);
+            }
+        });
+    });
     app.on_set_yt_history(|on| {
         with(|c| {
             c.account.history = on;

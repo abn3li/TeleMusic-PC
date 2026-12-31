@@ -318,9 +318,9 @@ pub async fn playlist_rename(http: &reqwest::Client, playlist: &str, title: &str
     edit(http, playlist, vec![json!({"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title})]).await
 }
 
-/// A private playlist on the account. Gives its id.
-pub async fn playlist_create(http: &reqwest::Client, title: &str, videos: &[String]) -> Result<String> {
-    let mut ask = json!({"title": title, "privacyStatus": "PRIVATE"});
+/// A new playlist on the account, PRIVATE, UNLISTED or PUBLIC. Gives its id.
+pub async fn playlist_create(http: &reqwest::Client, title: &str, videos: &[String], privacy: &str) -> Result<String> {
+    let mut ask = json!({"title": title, "privacyStatus": privacy});
     if !videos.is_empty() {
         ask["videoIds"] = videos.into();
     }
