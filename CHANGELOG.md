@@ -2,16 +2,44 @@
 
 ## 0.1.0-beta.1
 
-The first public beta of TeleMusic for PC.
+The first public beta of TeleMusic for PC. Native and lightweight, built with Rust.
 
-### What's in it
-- **Telegram and YouTube Music** in one library, with playlists, downloads and Offline Mode
-- **Two players**: Classic, with moving covers for songs that have one, and Vinyl
-- **Lyrics** word by word where that's known, with translation
-- **Sound**: bit-perfect output, an equalizer, crossfade and Volume Normalization
-- **13 themes**, and your own
+### Your music
+- **Telegram**: sync songs from channels, groups and chats, or pick only the ones you want. They play while they download
+- **YouTube Music**: search, play and download without an account. Sign in for your own Home, playlists and likes
+- **Import** Spotify and YouTube playlists by link
+- **Files on your PC**: add a folder, and the files stay where they are
+- **Addons**: servers you add by link, for lossless copies and more lyrics
+- **Downloads** and Offline Mode
+- **Edit** a song's info, and find its artwork
+
+### Player
+- **Classic**, with moving covers for songs that have one, and **Vinyl**, a record you can turn by hand
+- **Queue** you can drag into order, Start Radio, Autoplay and a sleep timer
+- **Media keys**, Windows' own media controls, and keyboard shortcuts
+
+### Lyrics
+- **Word by word** where that's known, from seven sources, with timing you can adjust
+- **Translation** under each line, and right-to-left Arabic
+- **Share** a few lines as a picture
+
+### Sound
+- **Bit-perfect** output for sound devices that take the song's own rate
+- **Equalizer** with ten bands, kept for each sound device
+- **Crossfade**, Volume Normalization, and Signal Path to show what happens to the sound
+
+### Look
+- **13 open source themes**, one that follows the cover, and your own from two colours or any Base16 file
+- **Follow Windows** between a light and a dark theme
+- **Library** as a shelf of spines, a grid or a list
+
+### And the rest
+- **Backups** in a file or on Telegram, which the phone app can read too
 - **Updates**: a box says when a new version is out and what's in it. You can put it off or skip it
+- **Connection**: encrypted DNS, and SOCKS5 or MTProto proxies for Telegram
+- **Privacy**: no ads and no analytics. Your sign-ins are locked with your Windows account
 
 ### Good to know
 - Windows may warn before installing, because the app isn't code-signed yet
-- Signing in to Spotify needs a free Client ID of your own
+- Telegram needs your own free api_id and api_hash from my.telegram.org
+- Reading your private Spotify playlists needs a free Client ID of your own
