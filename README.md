@@ -73,7 +73,7 @@ Windows may show "Windows protected your PC", because the app isn't code-signed 
 
 **YouTube Music:** works right away. Signing in is optional: Settings › YouTube Music.
 
-**Spotify:** public playlists import by link. Your own private ones need a free Client ID from Spotify.
+**Spotify:** public playlists import by link. Your private playlists, liked songs and saved albums need a free Client ID from Spotify.
 
 <details>
 <summary><b>Keys</b></summary>

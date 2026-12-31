@@ -333,7 +333,7 @@ export component SpotifyPage inherits Page {
         }
     }
     if App.sp-state == "in": Group {
-        title: "Your playlists";
+        title: "Your playlists and albums";
         if App.import-text != "": Note { text: App.import-text; }
         if App.sp-playlists.length == 0: Note { text: App.sp-busy ? "Asking Spotify..." : "None yet."; }
         for p[i] in App.sp-playlists: HorizontalLayout {

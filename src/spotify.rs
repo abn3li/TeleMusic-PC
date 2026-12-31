@@ -75,6 +75,8 @@ pub struct Playlist {
     id: String,
     name: String,
     count: i64,
+    /// Whose album it is; None for a playlist.
+    by: Option<String>,
 }
 
 #[derive(Default)]
@@ -212,14 +214,25 @@ async fn pages(http: &reqwest::Client, keys: &Mutex<Keys>, first: String) -> Res
 }
 
 fn track(v: &Value) -> Option<Track> {
-    // Newer answers say "item" where older ones said "track".
-    let t = if v["track"].is_object() { &v["track"] } else { &v["item"] };
+    // Newer answers say "item" where older ones said "track"; an album's songs come bare.
+    let t = [&v["track"], &v["item"]].into_iter().find(|t| t.is_object()).unwrap_or(v);
     let artists: Vec<&str> = t["artists"].as_array()?.iter().filter_map(|a| a["name"].as_str()).collect();
     let title = t["name"].as_str().filter(|n| !n.is_empty())?;
     Some(Track {
         title: title.to_owned(),
         artist: artists.join(", "),
         seconds: t["duration_ms"].as_i64().unwrap_or(0) / 1000,
+    })
+}
+
+fn album(v: &Value) -> Option<Playlist> {
+    let a = &v["album"];
+    let by: Vec<&str> = a["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect();
+    Some(Playlist {
+        id: a["id"].as_str()?.to_owned(),
+        name: a["name"].as_str().filter(|n| !n.is_empty())?.to_owned(),
+        count: a["total_tracks"].as_i64().unwrap_or(0),
+        by: Some(by.join(", ")),
     })
 }
 
@@ -232,21 +245,34 @@ async fn library(http: &reqwest::Client, keys: &Mutex<Keys>) -> Result<(String, 
         .unwrap_or("Spotify")
         .to_owned();
     let liked = get(http, keys, &format!("{}/v1/me/tracks?limit=1", api())).await?;
-    let mut out =
-        vec![Playlist { id: LIKED.into(), name: "Liked Songs".into(), count: liked["total"].as_i64().unwrap_or(0) }];
+    let mut out = vec![Playlist {
+        id: LIKED.into(),
+        name: "Liked Songs".into(),
+        count: liked["total"].as_i64().unwrap_or(0),
+        by: None,
+    }];
     out.extend(pages(http, keys, format!("{}/v1/me/playlists?limit=50", api())).await?.iter().filter_map(|p| {
         let count = p["tracks"]["total"].as_i64().or(p["items"]["total"].as_i64()).unwrap_or(0);
         Some(Playlist {
             id: p["id"].as_str()?.to_owned(),
             name: p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Playlist").to_owned(),
             count,
+            by: None,
         })
     }));
+    // Playlists still show when albums can't be read.
+    let albums = pages(http, keys, format!("{}/v1/me/albums?limit=50", api())).await.unwrap_or_default();
+    out.extend(albums.iter().filter_map(album));
     Ok((name, out))
 }
 
-/// The songs of a playlist of the account's, or its liked ones.
-async fn songs(http: &reqwest::Client, keys: &Mutex<Keys>, id: &str) -> Result<Vec<Track>> {
+/// The songs of a playlist or album of the account's, or its liked ones.
+async fn songs(http: &reqwest::Client, keys: &Mutex<Keys>, p: &Playlist) -> Result<Vec<Track>> {
+    let id = p.id.as_str();
+    if p.by.is_some() {
+        let list = pages(http, keys, format!("{}/v1/albums/{id}/tracks?limit=50", api())).await?;
+        return Ok(list.iter().filter_map(track).collect());
+    }
     if id == LIKED {
         return Ok(pages(http, keys, format!("{}/v1/me/tracks?limit=50", api()))
             .await?
@@ -405,7 +431,13 @@ impl Core {
                     c.app().set_sp_name(name.into());
                     let rows = lists.iter().map(|p| crate::SpotifyRow {
                         name: p.name.as_str().into(),
-                        count: if p.count == 1 { "1 song".into() } else { format!("{} songs", p.count).into() },
+                        count: {
+                            let songs = if p.count == 1 { "1 song".into() } else { format!("{} songs", p.count) };
+                            match &p.by {
+                                Some(by) => format!("Album by {by}, {songs}").into(),
+                                None => songs.into(),
+                            }
+                        },
                     });
                     c.app().set_sp_playlists(model(rows.collect()));
                     c.spotify.playlists = lists;
@@ -421,8 +453,8 @@ impl Core {
         };
         let http = self.http.clone();
         // Not into the app's own Liked Songs: those are the user's stars here.
-        let name = if p.id == LIKED { "Spotify Liked Songs".into() } else { p.name };
-        self.import_tracks(async move { Ok((name, songs(&http, &keys, &p.id).await?)) });
+        let name = if p.id == LIKED { "Spotify Liked Songs".into() } else { p.name.clone() };
+        self.import_tracks(async move { Ok((name, songs(&http, &keys, &p).await?)) });
     }
 }
 
@@ -477,5 +509,9 @@ mod tests {
         let a = track(&json!({"track": t})).unwrap();
         assert_eq!((a.title.as_str(), a.artist.as_str(), a.seconds), ("Kite", "A, B", 61));
         assert!(track(&json!({"item": t})).is_some() && track(&json!({"track": null})).is_none());
+        assert_eq!(track(&t).unwrap().title, "Kite");
+        let a = album(&json!({"album": {"id": "x", "name": "Sky", "total_tracks": 9, "artists": [{"name": "A"}]}}))
+            .unwrap();
+        assert_eq!((a.name.as_str(), a.count, a.by.as_deref()), ("Sky", 9, Some("A")));
     }
 }
