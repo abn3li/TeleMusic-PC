@@ -46,6 +46,7 @@ In TeleMusic for Android, but not here yet:
 - **YouTube sync**: choosing what syncs, who can see new playlists, and liking your older songs all at once
 - **YouTube links**: opening one from another app straight in TeleMusic
 - **Lyrics**: choosing the sources, searching by a title and artist you type, and blurred lines
+- **Home**: marking a song as Not Interested
 - **Playlist covers** you choose yourself
 - **DNS**: an address of your own
 - **Font**: using the system's font
