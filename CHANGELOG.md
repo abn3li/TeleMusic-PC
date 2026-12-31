@@ -39,6 +39,19 @@ The first public beta of TeleMusic for PC. Native and lightweight, built with Ru
 - **Connection**: encrypted DNS, and SOCKS5 or MTProto proxies for Telegram
 - **Privacy**: no ads and no analytics. Your sign-ins are locked with your Windows account
 
+### Missing features
+In TeleMusic for Android, but not here yet:
+- **Spotify**: signing in without a Client ID, and importing your saved albums from the account
+- **YouTube fallback**: playing the YouTube copy when a Telegram song can't play
+- **YouTube sync**: choosing what syncs, who can see new playlists, and liking your older songs all at once
+- **YouTube links**: opening one from another app straight in TeleMusic
+- **Lyrics**: choosing the sources, searching by a title and artist you type, and blurred lines
+- **Playlist covers** you choose yourself
+- **DNS**: an address of your own
+- **Font**: using the system's font
+
+Android Auto, home-screen widgets, app icons and Data Saver are made for phones, so they stay there.
+
 ### Good to know
 - Windows may warn before installing, because the app isn't code-signed yet
 - Telegram needs your own free api_id and api_hash from my.telegram.org
