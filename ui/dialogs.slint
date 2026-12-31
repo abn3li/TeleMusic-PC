@@ -319,3 +319,33 @@ export component EditDialog inherits Dialog {
         Pill { text: "Save"; on: true; enabled: App.edit-title != ""; clicked => { App.edit-save(); } }
     }
 }
+
+export component CoverDialog inherits Dialog {
+    title: "Playlist Cover"; wide: 520px;
+    Text {
+        text: App.edit-choices.length == 0 ? "Its songs have no covers to choose from. Pick a picture of your own."
+            : "Pick one of its songs' covers, or a picture of your own.";
+        font-size: 13px; color: Theme.second; wrap: word-wrap;
+    }
+    if App.edit-choices.length > 0: Flickable {
+        height: 112px; content-width: max(self.width, App.edit-choices.length * 116px);
+        for a[i] in App.edit-choices: Rectangle {
+            x: i * 116px; y: 0; width: 108px; height: 108px;
+            accessible-role: button; accessible-label: "Cover " + (i + 1);
+            accessible-action-default => { App.cover-set(a); }
+            Cover { width: 100%; height: 100%; pixels: 216; border-radius: 12px; art: a; }
+            Rectangle {
+                border-radius: 12px; border-width: App.list-art == a ? 3px : 0px;
+                border-color: Theme.accent;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { App.cover-set(a); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Pill { text: "Picture..."; d: Icons.folder; clicked => { App.cover-picture(); } }
+        Pill { text: "Automatic"; clicked => { App.cover-set(""); } }
+        Rectangle { }
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+    }
+}

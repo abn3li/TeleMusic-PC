@@ -339,6 +339,10 @@ export component SongItem inherits Rectangle {
                 title: "Remove from This Playlist";
                 activated => { App.remove-from-playlist(root.song.id); }
             }
+            if App.list-playlist != 0 && App.page == "list" && root.song.art != "": MenuItem {
+                title: "Use as Playlist Cover";
+                activated => { App.cover-set(root.song.art); }
+            }
             if App.list-is-library && App.page == "list": MenuItem {
                 title: "Remove from Library";
                 activated => { App.remove(root.song.id); }

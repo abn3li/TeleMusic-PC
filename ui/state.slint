@@ -247,6 +247,9 @@ export global App {
     callback set-dns-own(string);
     in property <bool> system-font;
     callback set-system-font(bool);
+    callback cover-open();                  // of the open playlist
+    callback cover-set(string);
+    callback cover-picture();
 
     // ---- Added with the second version ----
     in property <string> theme: "mocha";  // dark, light, system

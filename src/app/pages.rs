@@ -147,7 +147,11 @@ impl Core {
             app.set_list_playlist(p as i32);
         }
         if covered {
-            let art = self.all_rows.iter().find(|s| !s.art.is_empty()).map(|s| s.art.clone());
+            let chosen = match self.view {
+                View::Playlist(p) => Some(self.db.playlist_cover(p)).filter(|c| !c.is_empty()),
+                _ => None,
+            };
+            let art = chosen.or_else(|| self.all_rows.iter().find(|s| !s.art.is_empty()).map(|s| s.art.clone()));
             app.set_list_art(art.clone().unwrap_or_default().into());
             app.set_round_art(matches!(self.view, View::Artist(_)));
             app.set_list_covered(true);

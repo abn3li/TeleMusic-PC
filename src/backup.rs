@@ -93,8 +93,15 @@ pub fn save(db: &Db, to: &Path) -> Result<(usize, usize)> {
             q.query_map([list], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         let entries: Vec<Value> =
             entries.iter().filter_map(|(s, at)| Some(json!({"id": ids.get(s)?, "addedAt": at}))).collect();
-        playlists
-            .push(json!({"id": list, "name": name, "createdAt": created, "hiddenFromTracks": false, "songs": entries}));
+        let mut p =
+            json!({"id": list, "name": name, "createdAt": created, "hiddenFromTracks": false, "songs": entries});
+        // A cover taken from one of its songs. A picture of the user's own stays on this PC.
+        let cover = db.playlist_cover(list);
+        let of = songs.iter().find(|s| !cover.is_empty() && s["art"] == cover.as_str());
+        if let Some(song) = of.filter(|s| entries.iter().any(|e| e["id"] == s["id"])) {
+            p["coverSongId"] = song["id"].clone();
+        }
+        playlists.push(p);
     }
     let mut lyrics = vec![];
     let mut q = db.0.prepare("SELECT song,plain,synced FROM lyrics")?;
@@ -250,6 +257,11 @@ pub fn restore(db: &Db, from: &Path) -> Result<Restored> {
                 )?;
             }
         }
+        if let Some(song) = p["coverSongId"].as_i64().and_then(|i| ids.get(&i)).and_then(|id| db.song(*id))
+            && db.playlist_cover(list).is_empty()
+        {
+            db.set_playlist_cover(list, &song.art)?;
+        }
         done.playlists += 1;
     }
     tx.commit()?;
@@ -292,6 +304,8 @@ mod tests {
         let list = a.create_playlist("قائمة").unwrap();
         a.add_to_playlist(list, t).unwrap();
         a.add_to_playlist(list, y).unwrap();
+        a.0.execute("UPDATE songs SET art='https://x/own' WHERE id=?1", [y]).unwrap();
+        a.set_playlist_cover(list, "https://x/own").unwrap();
         assert_eq!(save(&a, &zip).unwrap(), (3, 1));
 
         let b = db("backup-b.db");
@@ -305,7 +319,7 @@ mod tests {
             );
             assert_eq!(b.lyrics(songs[1].id).unwrap().1, "[00:01.00]s");
             let p = b.playlists().unwrap();
-            assert_eq!((p.len(), p[0].1.as_str()), (1, "قائمة"));
+            assert_eq!((p.len(), p[0].1.as_str(), b.playlist_cover(p[0].0).as_str()), (1, "قائمة", "https://x/own"));
             let order: Vec<_> =
                 b.songs(Filter::Playlist(p[0].0), Sort::Added).unwrap().into_iter().map(|s| s.key).collect();
             assert_eq!(order, ["-1001:77", "vid"]);

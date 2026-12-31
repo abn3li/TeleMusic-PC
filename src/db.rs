@@ -137,6 +137,10 @@ impl Db {
               lufs REAL NOT NULL, peak REAL NOT NULL, seconds INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
         )?;
+        // Libraries from before playlists had covers of their own.
+        if c.prepare("SELECT cover FROM playlists").is_err() {
+            c.execute_batch("ALTER TABLE playlists ADD COLUMN cover TEXT NOT NULL DEFAULT ''")?;
+        }
         Ok(Self(c))
     }
 
@@ -318,7 +322,7 @@ impl Db {
 
     pub fn playlists(&self) -> Result<Vec<(i64, String, i64, String)>> {
         let mut q = self.0.prepare(
-            "SELECT p.id, p.name, COUNT(s.id), COALESCE(MAX(s.art),'') FROM playlists p
+            "SELECT p.id, p.name, COUNT(s.id), COALESCE(NULLIF(p.cover,''),MAX(s.art),'') FROM playlists p
              LEFT JOIN playlist_songs x ON x.playlist=p.id LEFT JOIN songs s ON s.id=x.song
              GROUP BY p.id ORDER BY p.created_at DESC, p.id DESC",
         )?;
@@ -328,6 +332,16 @@ impl Db {
     pub fn create_playlist(&self, name: &str) -> Result<i64> {
         self.0.execute("INSERT INTO playlists(name,created_at) VALUES(?1,?2)", params![name, now()])?;
         Ok(self.0.last_insert_rowid())
+    }
+
+    /// The cover the user chose, or "".
+    pub fn playlist_cover(&self, id: i64) -> String {
+        self.0.query_row("SELECT cover FROM playlists WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default()
+    }
+
+    pub fn set_playlist_cover(&self, id: i64, art: &str) -> Result<()> {
+        self.0.execute("UPDATE playlists SET cover=?2 WHERE id=?1", params![id, art])?;
+        Ok(())
     }
 
     pub fn delete_playlist(&self, id: i64) -> Result<()> {
@@ -491,6 +505,21 @@ mod tests {
         assert_eq!(d.playlists().unwrap()[0].2, 1);
         d.remove(a).unwrap();
         assert_eq!(d.playlists().unwrap()[0].2, 0);
+    }
+
+    #[test]
+    fn a_playlist_wears_the_cover_chosen_for_it() {
+        let c = Connection::open_in_memory().unwrap();
+        // As the first beta made it.
+        c.execute_batch("CREATE TABLE playlists(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at INTEGER NOT NULL); INSERT INTO playlists(name,created_at) VALUES('Old',1)").unwrap();
+        let d = Db::init(c).unwrap();
+        let song = d.upsert(Source::YouTube, &NewSong { art: "http://a".into(), ..new("v", "x") }, true).unwrap();
+        d.add_to_playlist(1, song).unwrap();
+        assert_eq!(d.playlists().unwrap()[0].3, "http://a");
+        d.set_playlist_cover(1, "file:b").unwrap();
+        assert_eq!((d.playlists().unwrap()[0].3.as_str(), d.playlist_cover(1).as_str()), ("file:b", "file:b"));
+        d.set_playlist_cover(1, "").unwrap();
+        assert_eq!(d.playlists().unwrap()[0].3, "http://a");
     }
 
     #[test]

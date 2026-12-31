@@ -233,6 +233,7 @@ export component CoverPage inherits Rectangle {
                         title: "Delete from YouTube...";
                         activated => { App.dialog = "yt-delete"; }
                     }
+                    if App.list-playlist != 0: MenuItem { title: "Change Cover..."; activated => { App.cover-open(); } }
                     if App.list-playlist != 0: MenuItem {
                         title: "Delete Playlist";
                         activated => { App.delete-playlist(App.list-playlist); }

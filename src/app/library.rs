@@ -36,7 +36,58 @@ pub fn scan(root: &Path) -> Vec<NewSong> {
     out
 }
 
+/// A picture copied here to be a playlist's cover goes when it's no longer one.
+fn drop_own_picture(cover: &str) {
+    if let Some(p) = cover.strip_prefix("file:").map(Path::new)
+        && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("playlist-"))
+    {
+        _ = std::fs::remove_file(p);
+    }
+}
+
 impl Core {
+    /// Covers to choose from for the open playlist: its songs'.
+    fn cover_open(&mut self) {
+        let mut arts: Vec<slint::SharedString> = vec![];
+        for s in self.all_rows.iter().filter(|s| !s.art.is_empty()) {
+            if arts.len() < 60 && !arts.iter().any(|a| a.as_str() == s.art) {
+                arts.push(s.art.as_str().into());
+            }
+        }
+        self.app().set_edit_choices(model(arts));
+        self.app().set_dialog("cover".into());
+    }
+
+    /// "" goes back to the cover of one of its songs.
+    fn cover_set(&mut self, list: i64, art: &str) {
+        let old = self.db.playlist_cover(list);
+        _ = self.db.set_playlist_cover(list, art);
+        if old != art {
+            drop_own_picture(&old);
+        }
+        self.app().set_dialog("".into());
+        self.refresh();
+    }
+
+    fn cover_picture(&mut self, list: i64) {
+        let folder = self.data.join("covers");
+        let work = async move {
+            let file =
+                rfd::AsyncFileDialog::new().add_filter("Pictures", &["jpg", "jpeg", "png", "webp"]).pick_file().await?;
+            let kept = folder.join(format!("playlist-{list}-{:08x}", rand::random::<u32>()));
+            let copy = async {
+                tokio::fs::create_dir_all(&folder).await?;
+                tokio::fs::copy(file.path(), &kept).await
+            };
+            Some(copy.await.map(|_| kept))
+        };
+        self.spawn(work, move |c, r| match r {
+            Some(Ok(p)) => c.cover_set(list, &format!("file:{}", p.display())),
+            Some(Err(_)) => c.toast("Couldn't read this picture"),
+            None => {}
+        });
+    }
+
     pub fn show_library(&mut self) {
         let count = |n: i64| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
         self.load_yt_library();
@@ -336,6 +387,7 @@ pub fn connect(app: &App) {
         }
     });
     on!(app.on_delete_playlist, |c, id| {
+        drop_own_picture(&c.db.playlist_cover(id as i64));
         _ = c.db.delete_playlist(id as i64);
         c.back.retain(|v| *v != View::Playlist(id as i64));
         c.view = View::Songs;
@@ -349,5 +401,8 @@ pub fn connect(app: &App) {
             c.refresh()
         }
     });
+    on!(app.on_cover_open, |c| c.cover_open());
+    on!(app.on_cover_set, |c, art| c.cover_set(c.app().get_list_playlist() as i64, &art));
+    on!(app.on_cover_picture, |c| c.cover_picture(c.app().get_list_playlist() as i64));
     on!(app.on_add_folder, |c| c.add_folder());
 }
