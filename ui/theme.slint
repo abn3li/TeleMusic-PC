@@ -34,7 +34,8 @@ export global Theme {
     out property <length> r: corner * 1.3px;
     out property <length> s: corner * 0.8px; // small covers, rows, fields
     out property <length> pill: min(22px, corner * 1.6px);
-    out property <string> wide: "Archivo Expanded"; // titles
+    in-out property <string> plain: "Archivo";
+    in-out property <string> wide: "Archivo Expanded"; // titles
     // Whether light text belongs on a colour.
     public pure function deep(c: color) -> bool { return c.red * 0.299 + c.green * 0.587 + c.blue * 0.114 < 140; }
 }

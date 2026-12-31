@@ -6,6 +6,7 @@ Most of what the first beta was missing from TeleMusic for Android.
 
 ### New
 - **DNS** at an address of your own, encrypted or plain
+- **Windows Font** in place of the app's own letters
 
 ### Missing features
 In TeleMusic for Android, but not here yet:

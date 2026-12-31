@@ -155,6 +155,11 @@ export component ThemesPage inherits Page {
             Toggle { label: "Follow Windows"; on: App.follow-windows; toggled(v) => { App.set-follow-windows(v); } }
         }
         Row {
+            d: Icons.info; hue: 5; text: "Windows Font";
+            note: "Segoe UI in place of the app's own letters";
+            Toggle { label: "Windows font"; on: App.system-font; toggled(v) => { App.set-system-font(v); } }
+        }
+        Row {
             d: Icons.album; hue: 3; text: "Corners"; last: true;
             value: Theme.corner == 0 ? "Square" : Theme.corner;
             Bar {

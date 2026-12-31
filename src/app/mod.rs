@@ -408,9 +408,18 @@ impl Core {
         app.set_dns_names(model(dns::CHOICES.iter().map(|c| c.0).chain([dns::OWN]).map(Into::into).collect()));
         app.set_dns(dns::picked().into());
         app.set_dns_own(self.db.setting("dns_own").unwrap_or_default().into());
+        self.wear_font(self.on("system_font", false));
         self.show_backup_place();
         app.set_cache_limit(self.cache_limit as i32);
         app.set_language(self.language_name().into());
+    }
+
+    /// Windows's own letters in place of the app's.
+    fn wear_font(&self, system: bool) {
+        let theme = self.ui.global::<crate::Theme>();
+        theme.set_plain(if system { "Segoe UI" } else { "Archivo" }.into());
+        theme.set_wide(if system { "Segoe UI" } else { "Archivo Expanded" }.into());
+        self.app().set_system_font(system);
     }
 
     /// What the app says first: that it fell last time, or hello to someone new.
@@ -464,6 +473,10 @@ pub fn connect(ui: &MainWindow) {
     on!(app.on_set_moving_back, |c, v| {
         c.keep("moving_background", v);
         c.app().set_moving_back(v)
+    });
+    on!(app.on_set_system_font, |c, v| {
+        c.keep("system_font", v);
+        c.wear_font(v)
     });
     on!(app.on_set_dns_own, |c, text| {
         let text = text.trim();

@@ -245,6 +245,8 @@ export global App {
     in property <string> dns-own;
     in property <bool> dns-wrong;
     callback set-dns-own(string);
+    in property <bool> system-font;
+    callback set-system-font(bool);
 
     // ---- Added with the second version ----
     in property <string> theme: "mocha";  // dark, light, system
