@@ -80,6 +80,7 @@ fn main() -> Result<()> {
     let db = Db::open(&data.join("library.db"))?;
     db.forget_unplayed_streams()?;
     app::sweep_cache(&db, &data.join("cache"));
+    dns::set_own(&db.setting("dns_own").unwrap_or_default());
     dns::pick(&db.setting("dns").unwrap_or_default());
     let addons = Addons::open(data.join("addons.bin"))?;
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;

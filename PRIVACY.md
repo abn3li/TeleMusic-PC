@@ -41,7 +41,7 @@ Every service sees your internet address, as with any site you open.
 | Deezer, iTunes | A cover is missing, or you use Find Artwork | Title and artist |
 | Spotify | You import a link or sign in | The link, or your own request |
 | GitHub | Once a day for updates, and to fetch yt-dlp and QuickJS | Nothing about you |
-| DNS over HTTPS: Cloudflare, Google or AdGuard | Only if you choose one | The names of the sites the app opens |
+| DNS: Cloudflare, Google, AdGuard or an address of yours | Only if you choose one | The names of the sites the app opens. Encrypted, unless your address is a plain IP |
 | Addons | Only ones you add | Title, artist and length of songs, and your keys for that addon |
 
 ## Turning things off

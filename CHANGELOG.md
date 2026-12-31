@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+Most of what the first beta was missing from TeleMusic for Android.
+
+### New
+- **DNS** at an address of your own, encrypted or plain
+
+### Missing features
+In TeleMusic for Android, but not here yet:
+- **Spotify**: signing in without a Client ID
+- **YouTube links**: opening one from another app straight in TeleMusic
+- **Lyrics**: blurred lines
+
 ## 0.1.0-beta.1
 
 The first public beta of TeleMusic for PC. Native and lightweight, built with Rust.

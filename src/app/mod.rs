@@ -405,8 +405,9 @@ impl Core {
         app.set_word_motion(self.on("word_motion", true));
         app.set_fade_lines(self.on("fade_lines", false));
         app.set_moving_back(self.on("moving_background", false));
-        app.set_dns_names(model(dns::CHOICES.iter().map(|c| c.0.into()).collect()));
+        app.set_dns_names(model(dns::CHOICES.iter().map(|c| c.0).chain([dns::OWN]).map(Into::into).collect()));
         app.set_dns(dns::picked().into());
+        app.set_dns_own(self.db.setting("dns_own").unwrap_or_default().into());
         self.show_backup_place();
         app.set_cache_limit(self.cache_limit as i32);
         app.set_language(self.language_name().into());
@@ -463,6 +464,16 @@ pub fn connect(ui: &MainWindow) {
     on!(app.on_set_moving_back, |c, v| {
         c.keep("moving_background", v);
         c.app().set_moving_back(v)
+    });
+    on!(app.on_set_dns_own, |c, text| {
+        let text = text.trim();
+        let good = dns::set_own(text);
+        c.app().set_dns_wrong(!good);
+        if good {
+            _ = c.db.set_setting("dns_own", text);
+            c.app().set_dns_own(text.into());
+            c.toast("DNS address saved")
+        }
     });
     on!(app.on_set_dns, |c, name| {
         dns::pick(&name);

@@ -2,7 +2,7 @@
 import { App } from "state.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Bar, Icon, Pill, Toggle } from "parts.slint";
+import { Bar, Field, Icon, Pill, Toggle } from "parts.slint";
 import { Group, GroupTitle, Note, Page, Row } from "settings_parts.slint";
 import { AddonsPage, ImportPage, SpotifyPage, TelegramPage, YouTubePage } from "settings_accounts.slint";
 import { LyricsPage, PlayerPage, ThemesPage } from "settings_look.slint";
@@ -394,11 +394,23 @@ component ConnectionPage inherits Page {
     Group {
         title: "DNS";
         Note {
-            text: "Finds the addresses of YouTube, covers and lyrics. If your network blocks them or answers slowly, let one of these services find them instead. It's asked over an encrypted connection, and Windows takes over when it doesn't answer.";
+            text: "Finds the addresses of YouTube, covers and lyrics. If your network blocks them or answers slowly, let one of these services find them instead. Cloudflare, Google and AdGuard are asked over an encrypted connection. Windows takes over when the service doesn't answer.";
         }
         HorizontalLayout {
             alignment: start; spacing: 8px;
             for n in App.dns-names: Pill { text: n; on: App.dns == n; clicked => { App.set-dns(n); } }
+        }
+        if App.dns == "Custom": HorizontalLayout {
+            spacing: 8px;
+            own := Field {
+                placeholder: "9.9.9.9 or https://.../dns-query"; text: App.dns-own; horizontal-stretch: 1;
+                accepted(t) => { App.set-dns-own(t); }
+            }
+            VerticalLayout { alignment: center; horizontal-stretch: 0; Pill { text: "Save"; clicked => { App.set-dns-own(own.text); } } }
+        }
+        if App.dns == "Custom": Note {
+            text: App.dns-wrong ? "This isn't an address. Type an IP address, or a link that starts with https://"
+                : "A link is asked over an encrypted connection. An IP address is asked openly, so your network can see the questions.";
         }
         Note {
             text: "The service sees the names of the sites TeleMusic opens, not what you play. Telegram isn't affected: for that, use a proxy on the Telegram page.";

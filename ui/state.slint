@@ -242,6 +242,9 @@ export global App {
     in property <[string]> dns-names;
     in property <string> dns;
     callback set-dns(string);
+    in property <string> dns-own;
+    in property <bool> dns-wrong;
+    callback set-dns-own(string);
 
     // ---- Added with the second version ----
     in property <string> theme: "mocha";  // dark, light, system
