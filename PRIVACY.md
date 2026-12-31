@@ -10,7 +10,8 @@ services you use.
 |---|---|
 | Telegram sign-in | Locked with your Windows account's key (DPAPI) |
 | Telegram API hash and proxy | Locked the same way |
-| YouTube and Spotify sign-ins | Locked the same way |
+| YouTube and Spotify sign-ins | Locked the same way. A YouTube sign-in that has ended is kept for three days, in case it works again |
+| `youtube.log` | When the YouTube sign-in was renewed or ended, and which cookies were renewed. Never what is in them, your name or your songs |
 | Addon links and keys | Locked the same way |
 | Songs, playlists, likes, lyrics, settings | A database in `%LOCALAPPDATA%\TeleMusic`, not locked |
 | Downloads | Plain files in `Music\TeleMusic`, or the folder you choose |
@@ -34,6 +35,7 @@ Every service sees your internet address, as with any site you open.
 | Telegram | You sign in | What any Telegram app sends |
 | YouTube Music | Home, search, playing | Searches and songs played; as your account if you're signed in |
 | YouTube Music, for Telegram songs | Telegram can't play one and YouTube Copies is on, or you like one and that goes to YouTube too | Title and artist, then the song played |
+| YouTube sign-in | Signed in, every 10 minutes while the app is open | Your YouTube cookies, to have them renewed |
 | YouTube history | Signed in, and YouTube History is on | Which songs you heard and how much of them |
 | Apple Music | You open the full player while Moving Covers is on | The song's title, artist and album, and your PC's country. No account |
 | Moving covers list ([vivimusicanvas](https://github.com/ViviMusicGroup/vivimusicanvas)) | Moving Covers is on | Nothing about the song: the whole list is fetched. The clip's own host sees which one was taken |

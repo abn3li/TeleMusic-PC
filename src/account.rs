@@ -10,8 +10,8 @@ use std::{
     path::PathBuf,
     process::Stdio,
     sync::{
-        RwLock,
-        atomic::{AtomicBool, Ordering},
+        OnceLock, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -30,6 +30,8 @@ pub struct Session {
     pub visitor: String,
     pub name: String,
     pub photo: String,
+    /// When YouTube stopped knowing it, in seconds since 1970. 0: it's in use.
+    pub over: u64,
 }
 
 static NOW: RwLock<Option<Session>> = RwLock::new(None);
@@ -45,6 +47,36 @@ const DOUBTS: [Duration; 2] = if cfg!(debug_assertions) {
     [Duration::from_secs(60), Duration::from_secs(300)]
 };
 
+/// YouTube's own pages have the short-lived cookies changed this often. Without that a session is
+/// over within hours, however much it's used.
+const CHANGE_EVERY: u64 = if cfg!(debug_assertions) { 5 } else { 600 };
+/// When they're due to be changed next, in seconds since 1970.
+static CHANGE_AT: AtomicU64 = AtomicU64::new(0);
+/// Held while they're being changed, so requests wait for the new ones.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// How long a session YouTube no longer knows is kept, and how often it's tried again.
+const KEEP_FOR: u64 = 3 * 24 * 3600;
+const TRY_AGAIN: Duration = Duration::from_secs(if cfg!(debug_assertions) { 3 } else { 1800 });
+
+static DIARY: OnceLock<PathBuf> = OnceLock::new();
+
+fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What happens to the session goes in a small file beside it, without any of its secrets, so there's
+/// something to go by when it ends early.
+fn note(what: &str) {
+    let Some(file) = DIARY.get() else { return };
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut kept = lines[lines.len().saturating_sub(300)..].join("\n");
+    if !kept.is_empty() {
+        kept.push('\n');
+    }
+    _ = std::fs::write(file, format!("{kept}{} {what}\n", seconds()));
+}
+
 pub fn current() -> Option<Session> {
     NOW.read().unwrap().clone()
 }
@@ -54,7 +86,67 @@ pub fn signed_in() -> bool {
 }
 
 pub fn ended() {
-    ENDED.store(true, Ordering::Relaxed);
+    if !ENDED.swap(true, Ordering::Relaxed) {
+        note("an answer came as if nobody were signed in");
+    }
+}
+
+/// Asks Google for new short-lived cookies in place of the session's, as an open YouTube page does.
+async fn change(http: &reqwest::Client, s: &Session) -> Result<Vec<(String, String)>> {
+    let answer = http
+        .post(youtube::cookie_changer())
+        .header("User-Agent", youtube::AGENT)
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://accounts.youtube.com")
+        .header("Cookie", &s.cookies)
+        .timeout(Duration::from_secs(10))
+        .body(r#"[000,"-0000000000000000000"]"#)
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(given(answer.headers()))
+}
+
+/// Has the session's short-lived cookies changed if it's time. Comes before a request as the account:
+/// after hours without the app the ones on disk are too old for anything else.
+pub async fn fresh(http: &reqwest::Client) {
+    let due = || {
+        let (now, at) = (seconds(), CHANGE_AT.load(Ordering::Relaxed));
+        // Further off than it's ever set: the clock was put back.
+        now >= at || at > now + CHANGE_EVERY
+    };
+    if !signed_in() || !due() {
+        return;
+    }
+    let _one = CHANGING.lock().await;
+    let Some(s) = current().filter(|_| due()) else { return };
+    let wait = match change(http, &s).await {
+        Ok(new) => {
+            let names: Vec<&str> = new.iter().map(|c| c.0.as_str()).collect();
+            note(&format!("cookies changed: {}", if names.is_empty() { "none".into() } else { names.join(" ") }));
+            renew(&s, new.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            CHANGE_EVERY
+        }
+        Err(e) => {
+            let status = e.downcast_ref::<reqwest::Error>().and_then(|e| e.status());
+            note(&format!("cookies not changed: {}", status.map_or("no answer".into(), |s| s.to_string())));
+            // Refused or not, the session may still be good for requests: their answers say when it isn't.
+            CHANGE_EVERY.min(60)
+        }
+    };
+    // Someone else may have signed in meanwhile, whose cookies are still to be changed.
+    if current().is_some_and(|now| secret(&now.cookies) == secret(&s.cookies)) {
+        CHANGE_AT.store(seconds() + wait, Ordering::Relaxed);
+    }
+}
+
+/// The session YouTube no longer knew, if it does again.
+async fn revive(http: &reqwest::Client, mut s: Session) -> Result<Option<Session>> {
+    if let Ok(new) = change(http, &s).await {
+        s.cookies = merged(&s.cookies, new.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
+    s.over = 0;
+    Ok(youtube::profile(http, &s).await?.map(|_| s))
 }
 
 /// The cookie YouTube's own pages sign their requests with.
@@ -113,7 +205,7 @@ fn signature(time: u64, secret: &str) -> String {
 
 /// What makes a request to YouTube Music the account's.
 pub fn headers(s: &Session) -> Vec<(&'static str, String)> {
-    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let time = seconds();
     let mut out = vec![
         ("Cookie", s.cookies.clone()),
         ("Authorization", signature(time, secret(&s.cookies).unwrap_or_default())),
@@ -155,15 +247,27 @@ impl CookieFile {
 
 impl Drop for CookieFile {
     fn drop(&mut self) {
-        // yt-dlp writes the cookies it was given back into it.
         let text = std::fs::read_to_string(&self.0).unwrap_or_default();
-        let kept = text.lines().filter_map(|l| {
-            let c: Vec<&str> = l.trim_start_matches("#HttpOnly_").split('\t').collect();
-            (c.len() == 7 && c[0].ends_with("youtube.com")).then(|| (c[5], c[6]))
-        });
-        renew(&self.1, kept);
+        renew(&self.1, written(&self.1.cookies, &text).into_iter());
         _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// What yt-dlp changed of the cookies it was given. The others may be older than the session's by
+/// now, and those of a page that knew nobody are a stranger's.
+fn written<'a>(sent: &str, file: &'a str) -> Vec<(&'a str, &'a str)> {
+    let had: HashMap<&str, &str> = sent.split(';').filter_map(|c| c.trim().split_once('=')).collect();
+    let now: Vec<(&str, &str)> = file
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.trim_start_matches("#HttpOnly_").split('\t').collect();
+            (c.len() == 7 && c[0].ends_with("youtube.com")).then(|| (c[5], c[6]))
+        })
+        .collect();
+    if had.contains_key("LOGIN_INFO") && !now.iter().any(|c| c.0 == "LOGIN_INFO" && !c.1.is_empty()) {
+        return vec![];
+    }
+    now.into_iter().filter(|(k, v)| had.get(k) != Some(v)).collect()
 }
 
 fn netscape(cookies: &str) -> String {
@@ -205,6 +309,7 @@ async fn ask(folder: PathBuf, colours: [String; 3]) -> Result<Option<Session>> {
     Ok(Some(serde_json::from_value(v["session"].clone()).context("The sign-in window gave no session")?))
 }
 
+const LAPSED: &str = "YouTube ended the sign-in. Sign in again.";
 const PRIVACY: [&str; 3] = ["PRIVATE", "UNLISTED", "PUBLIC"];
 
 #[derive(Default)]
@@ -220,6 +325,8 @@ pub struct State {
     /// How many times in a row YouTube knew nobody by the session, and when to ask again.
     doubts: usize,
     doubt_at: Option<Instant>,
+    /// When a session YouTube no longer knew is tried again.
+    again: Option<Instant>,
     cancel: Option<oneshot::Sender<()>>,
     /// Songs heard are added to the account's history.
     pub history: bool,
@@ -254,10 +361,18 @@ impl Core {
             }
         }
         self.rt.spawn(sweep(self.data.join("sign-in")));
-        let kept = std::fs::read(self.account_file()).ok().and_then(|b| addons::unlock(&b).ok());
-        let session =
-            kept.and_then(|b| serde_json::from_slice::<Session>(&b).ok()).filter(|s| secret(&s.cookies).is_some());
-        *NOW.write().unwrap() = session;
+        _ = DIARY.set(self.data.join("youtube.log"));
+        let kept = self.kept_session();
+        if kept.as_ref().is_some_and(|s| s.over > 0) {
+            self.account.again = Some(Instant::now());
+            self.app().set_yt_error(LAPSED.into());
+        }
+        note(match &kept {
+            None => "started, nobody signed in",
+            Some(s) if s.over > 0 => "started with a session that was over",
+            Some(_) => "started, signed in",
+        });
+        *NOW.write().unwrap() = kept.filter(|s| s.over == 0);
         self.show_account();
     }
 
@@ -276,6 +391,11 @@ impl Core {
         let s = s.unwrap_or_default();
         app.set_yt_name(s.name.into());
         app.set_yt_photo(s.photo.into());
+    }
+
+    fn kept_session(&self) -> Option<Session> {
+        let bytes = addons::unlock(&std::fs::read(self.account_file()).ok()?).ok()?;
+        serde_json::from_slice::<Session>(&bytes).ok().filter(|s| secret(&s.cookies).is_some())
     }
 
     fn keep_session(&mut self, s: &Session) -> Result<()> {
@@ -347,15 +467,26 @@ impl Core {
                     c.toast(format!("Signed in to YouTube Music as {}", s.name));
                     c.likes_belong_to(&s.name);
                     youtube::look_for_better();
-                    *NOW.write().unwrap() = Some(s);
-                    c.account_changed();
+                    // Google ties some sessions to the browser they began in, and those can't be kept up.
+                    let tied = s.cookies.contains("PSIDRTS=");
+                    note(if tied { "signed in, tied to the browser" } else { "signed in" });
+                    c.use_session(s);
                 }
                 Err(e) => c.app().set_yt_error(format!("YouTube Music didn't take the sign-in: {e:#}").into()),
             }
         });
     }
 
+    fn use_session(&mut self, s: Session) {
+        CHANGE_AT.store(0, Ordering::Relaxed);
+        self.account.again = None;
+        *NOW.write().unwrap() = Some(s);
+        self.account_changed();
+    }
+
     pub fn yt_sign_out(&mut self) {
+        note("signed out");
+        self.account.again = None;
         *NOW.write().unwrap() = None;
         self.forget_likes();
         if let Err(e) = std::fs::remove_file(self.account_file())
@@ -366,41 +497,101 @@ impl Core {
         self.account_changed();
     }
 
-    /// The session is forgotten only when YouTube, asked about just that, knows nobody by it, and
-    /// says so again a few minutes later.
+    /// YouTube knows nobody by the session. It's put aside, not forgotten: it's tried again later.
+    fn yt_lapse(&mut self) {
+        let Some(mut s) = current() else { return };
+        note("the session is over");
+        s.over = seconds();
+        _ = self.keep_session(&s);
+        *NOW.write().unwrap() = None;
+        self.account.again = Some(Instant::now() + TRY_AGAIN);
+        self.account_changed();
+        self.app().set_yt_error(LAPSED.into());
+        self.toast("YouTube ended your sign-in. Sign in again in Settings.");
+    }
+
+    fn try_again(&mut self) {
+        if self.account.again.is_none_or(|t| t > Instant::now()) || self.account.cancel.is_some() {
+            return;
+        }
+        self.account.again = Some(Instant::now() + TRY_AGAIN);
+        let Some(s) = self.kept_session().filter(|s| s.over > 0) else {
+            self.account.again = None;
+            return;
+        };
+        if seconds().saturating_sub(s.over) > KEEP_FOR {
+            self.account.again = None;
+            _ = std::fs::remove_file(self.account_file());
+            return;
+        }
+        self.account.checking = true;
+        let (http, turn) = (self.http.clone(), self.account.turn);
+        self.spawn(async move { revive(&http, s).await }, move |c, r| {
+            c.account.checking = false;
+            if c.account.turn == turn
+                && !signed_in()
+                && let Ok(Some(s)) = r
+            {
+                note("the session is known again");
+                _ = c.keep_session(&s);
+                c.app().set_yt_error("".into());
+                c.use_session(s);
+            }
+        });
+    }
+
+    /// Keeps the session up. It's put aside only when YouTube, asked about just that, knows nobody by
+    /// it, and says so again a few minutes later.
     pub fn check_account(&mut self) {
         if RENEWED.swap(false, Ordering::Relaxed)
             && let Some(s) = current()
+            && self.keep_session(&s).is_err()
         {
-            _ = self.keep_session(&s);
+            RENEWED.store(true, Ordering::Relaxed);
         }
-        if self.account.checking || self.offline || self.account.doubt_at.is_some_and(|t| t > Instant::now()) {
+        if self.account.checking || self.offline {
+            return;
+        }
+        if !signed_in() {
+            return self.try_again();
+        }
+        let http = self.http.clone();
+        if seconds() >= CHANGE_AT.load(Ordering::Relaxed) && CHANGING.try_lock().is_ok() {
+            self.rt.spawn(async move { fresh(&http).await });
+        }
+        if self.account.doubt_at.is_some_and(|t| t > Instant::now()) {
             return;
         }
         if !ENDED.swap(false, Ordering::Relaxed) && self.account.doubt_at.is_none() {
             return;
         }
-        let Some(s) = current() else { return };
         self.account.checking = true;
         let (http, turn) = (self.http.clone(), self.account.turn);
-        self.spawn(async move { youtube::profile(&http, &s).await }, move |c, r| {
+        let work = async move {
+            // Old cookies may be all that's wrong.
+            CHANGE_AT.store(0, Ordering::Relaxed);
+            fresh(&http).await;
+            let s = current().context("signed out")?;
+            youtube::profile(&http, &s).await
+        };
+        self.spawn(work, move |c, r| {
             c.account.checking = false;
             if c.account.turn != turn {
                 return;
             }
             match r {
-                Ok(Some(_)) => (c.account.doubts, c.account.doubt_at) = (0, None),
+                Ok(Some(_)) => {
+                    note("asked: still signed in");
+                    (c.account.doubts, c.account.doubt_at) = (0, None);
+                }
                 // No answer is no sign of anything.
                 Err(_) => c.account.doubt_at = Some(Instant::now() + DOUBTS[0]),
                 Ok(None) if c.account.doubts < DOUBTS.len() => {
+                    note("asked: nobody is signed in");
                     c.account.doubt_at = Some(Instant::now() + DOUBTS[c.account.doubts]);
                     c.account.doubts += 1;
                 }
-                Ok(None) => {
-                    c.yt_sign_out();
-                    c.app().set_yt_error("YouTube ended the sign-in. Sign in again.".into());
-                    c.toast("YouTube ended your sign-in. Sign in again in Settings.");
-                }
+                Ok(None) => c.yt_lapse(),
             }
         });
     }
@@ -672,6 +863,18 @@ mod tests {
             h.append("set-cookie", c.parse().unwrap());
         }
         assert_eq!(given(&h), [("A".to_owned(), "1=2".to_owned()), ("B".to_owned(), String::new())]);
+    }
+
+    #[test]
+    fn only_what_yt_dlp_changed_comes_back() {
+        let line = |k: &str, v: &str| format!("#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\t{k}\t{v}\n");
+        let sent = "SAPISID=s; LOGIN_INFO=l; TS=1; CC=1";
+        let known = [line("SAPISID", "s"), line("LOGIN_INFO", "l"), line("TS", "1"), line("CC", "2")].concat();
+        assert_eq!(written(sent, &known), [("CC", "2")]);
+        // YouTube took the sign-in out: the rest are a stranger's cookies.
+        assert!(written(sent, &[line("SAPISID", "s"), line("CC", "3")].concat()).is_empty());
+        assert!(written(sent, "").is_empty());
+        assert_eq!(written("SAPISID=s", &line("CC", "2")), [("CC", "2")]);
     }
 
     #[test]

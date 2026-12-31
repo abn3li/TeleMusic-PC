@@ -19,6 +19,7 @@ Most of what the first beta was missing from TeleMusic for Android.
 
 ### Fixed
 - The closed player no longer shows at the bottom while the window is resized
+- YouTube Music no longer signs you out after a few hours: the sign-in is kept fresh while the app is open, and one YouTube turns away is kept for three days and tried again
 
 ### Missing features
 In TeleMusic for Android, but not here yet:

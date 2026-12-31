@@ -114,6 +114,15 @@ fn site() -> String {
     "https://music.youtube.com".into()
 }
 
+/// What changes a session's short-lived cookies for new ones.
+pub fn cookie_changer() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(s) = std::env::var("TELEMUSIC_YOUTUBE") {
+        return format!("{s}/RotateCookies");
+    }
+    "https://accounts.youtube.com/RotateCookies".into()
+}
+
 fn status(e: &anyhow::Error) -> Option<u16> {
     e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).map(|s| s.as_u16())
 }
@@ -129,6 +138,7 @@ fn signed_out(v: &Value) -> bool {
 
 /// Asks as the signed-in account, if there is one.
 async fn post(http: &reqwest::Client, endpoint: &str, extra: Value) -> Result<Value> {
+    account::fresh(http).await;
     let Some(s) = account::current() else { return post_as(http, endpoint, extra, None).await };
     match post_as(http, endpoint, extra.clone(), Some(&s)).await {
         // The session is over. What anyone may see still comes.
@@ -146,6 +156,7 @@ async fn post(http: &reqwest::Client, endpoint: &str, extra: Value) -> Result<Va
 
 /// For what only an account can do.
 async fn post_mine(http: &reqwest::Client, endpoint: &str, extra: Value) -> Result<Value> {
+    account::fresh(http).await;
     let s = account::current().context("Sign in to YouTube Music in Settings first")?;
     let r = post_as(http, endpoint, extra, Some(&s)).await;
     let over = match &r {
@@ -627,6 +638,7 @@ async fn best_of_account(http: &reqwest::Client, video: &str) -> Option<AudioLin
     if quality().0 != "High" || NOTHING_BETTER.load(Relaxed) {
         return None;
     }
+    account::fresh(http).await;
     let cookies = account::CookieFile::new(&account::current()?).ok()?;
     let exe = tools::yt_dlp(http).await.ok()?;
     let js = tools::quickjs(http).await.ok();
@@ -731,6 +743,7 @@ pub async fn audio_link_slow(http: &reqwest::Client, video: &str) -> Result<Audi
         r => return r,
     };
     // Some songs are only given to an account: then it's asked again as that.
+    account::fresh(http).await;
     let session = account::current().filter(|_| needs_account(&first.to_string()));
     if session.is_none() && needs_account(&first.to_string()) {
         return Err(first);

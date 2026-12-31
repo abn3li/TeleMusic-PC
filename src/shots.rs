@@ -703,6 +703,32 @@ fn stops(tour: &str) -> Vec<Stop> {
             }),
             (4, "b2-home-less", |c| now(c, "hidden")),
         ],
+        // Long enough for the stand-in to take back cookies nobody changed. Run again, it starts signed in.
+        "account-stays" => {
+            let look = |c: &mut Core| {
+                println!("state {:?}, error {:?}", c.app().get_yt_state().as_str(), c.app().get_yt_error().as_str());
+                // Has it asked whose the session is.
+                crate::account::ended()
+            };
+            vec![
+                (3, "", |c| {
+                    if std::env::var("TELEMUSIC_KEPT").is_err() {
+                        c.yt_enter(crate::account::Session {
+                            cookies: "SID=x; SAPISID=mock; __Secure-1PSIDTS=0".into(),
+                            visitor: "Cgmock".into(),
+                            ..Default::default()
+                        })
+                    }
+                }),
+                (3, "", look),
+                (5, "", look),
+                (5, "", look),
+                (5, "", look),
+                (5, "", look),
+                (5, "", look),
+                (5, "", look),
+            ]
+        }
         "account" => vec![
             (6, "", |c| {
                 c.pick_theme(if std::env::var("TELEMUSIC_LIGHT").is_ok() { "latte" } else { "mocha" });
