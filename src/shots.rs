@@ -1,6 +1,11 @@
 //! Debug builds only: with TELEMUSIC_SHOTS set to a folder, walks through the app by itself,
 //! saves a picture of each page and prints what's playing, then quits.
-use crate::{App, Core, Timer, TimerMode, View, with, youtube::Kind};
+use crate::{
+    App, Core, Timer, TimerMode, View,
+    db::{Filter, Sort, Source},
+    with,
+    youtube::Kind,
+};
 use slint::{ComponentHandle, Model};
 use std::{
     path::{Path, PathBuf},
@@ -419,7 +424,8 @@ fn stops(tour: &str) -> Vec<Stop> {
                 );
                 c.sp_import(1);
             }),
-            (16, "sp-imported", |c| {
+            (16, "", |c| c.sp_import(2)),
+            (12, "sp-imported", |c| {
                 println!("import: {:?}, lists {:?}", c.app().get_import_text().as_str(), c.db.playlists().unwrap());
                 c.sp_sign_out();
                 println!("out: {:?}, file {}", c.app().get_sp_state().as_str(), c.data.join("spotify.bin").exists());
@@ -533,6 +539,155 @@ fn stops(tour: &str) -> Vec<Stop> {
                 c.load_lyrics(&song, true);
             }),
             (16, "", |c| println!("again: {} lines, looking {}", c.lines.len(), c.app().get_lyrics_looking())),
+        ],
+        "beta2" => vec![
+            (13, "", |c| {
+                c.player.set_volume(0.0);
+                let id = a_playlist(c);
+                c.open(View::Page { id, params: String::new() })
+            }),
+            (14, "", |c| {
+                let ids: Vec<i64> = c.shown().iter().map(|s| s.id).collect();
+                let list = c.db.create_playlist("Evening").unwrap();
+                for id in ids.iter().take(9) {
+                    _ = c.db.add_to_playlist(list, *id);
+                }
+                // The same recordings as Telegram would have them, while Telegram isn't signed in.
+                for (i, id) in ids.iter().take(2).enumerate() {
+                    let s = c.db.song(*id).unwrap();
+                    let new = crate::db::NewSong {
+                        key: format!("7:{i}"),
+                        title: s.title,
+                        artist: s.artist,
+                        duration: s.duration,
+                        ..Default::default()
+                    };
+                    let song = c.db.upsert(Source::Telegram, &new, true).unwrap();
+                    _ = c.db.add_to_playlist(list, song);
+                }
+                c.open(View::Playlist(list));
+            }),
+            (4, "b2-playlist", |c| call(c, |a| a.invoke_cover_open())),
+            (4, "b2-cover", |c| {
+                let arts: Vec<_> = c.app().get_edit_choices().iter().collect();
+                println!("{} covers, now {}", arts.len(), c.app().get_list_art());
+                let last = arts.last().unwrap().clone();
+                println!("chose {last}");
+                call(c, move |a| a.invoke_cover_set(last));
+            }),
+            (4, "b2-covered", |c| {
+                println!("cover {}, dialog {:?}", c.app().get_list_art(), c.app().get_dialog().as_str());
+                c.app().invoke_set_library_kind("Playlists".into());
+                c.open(View::Library)
+            }),
+            (4, "b2-library", |c| {
+                let songs: Vec<i64> = c.db.songs(Filter::Telegram, Sort::Added).unwrap().iter().map(|s| s.id).collect();
+                c.play_list(songs, 0);
+                c.app().set_player_open(true);
+            }),
+            (24, "b2-twin", |c| {
+                now(c, "twin");
+                c.show_signal();
+                println!("source: {:?}", c.app().get_signal().row_data(0).map(|f| f.value));
+                println!(
+                    "kept: {:?}, known: {:?}",
+                    c.current.as_ref().unwrap().path,
+                    c.on_youtube(c.current.as_ref().unwrap().id)
+                );
+                call(c, |a| a.invoke_lyrics_find_open());
+            }),
+            (18, "b2-lyrics", |c| {
+                for f in c.app().get_lyric_finds().iter() {
+                    println!("{}: {}", f.name, f.note);
+                }
+                let at = c.app().get_lyric_finds().iter().position(|f| f.on).unwrap_or(0) as i32;
+                call(c, move |a| a.invoke_lyrics_take(at));
+            }),
+            (2, "b2-taken", |c| {
+                println!("{} lines", c.lines.len());
+                c.app().set_player_open(false);
+                section(c, "lyrics")
+            }),
+            (2, "b2-set-lyrics", |c| {
+                call(c, |a| a.invoke_set_lyric_source("LRCLIB".into(), false));
+                section(c, "connection")
+            }),
+            (2, "", |c| {
+                println!("off: {:?}", c.db.setting("lyrics_off"));
+                call(c, |a| {
+                    a.invoke_set_dns("Custom".into());
+                    a.invoke_set_dns_own("nonsense".into())
+                })
+            }),
+            (2, "b2-dns-wrong", |c| call(c, |a| a.invoke_set_dns_own("https://dns.quad9.net/dns-query".into()))),
+            (2, "b2-dns", |c| {
+                c.open(View::Search);
+                call(c, |a| a.invoke_search("https://youtu.be/dQw4w9WgXcQ".into()))
+            }),
+            (16, "b2-pasted", |c| {
+                now(c, "pasted");
+                section(c, "appearance");
+                call(c, |a| a.invoke_set_system_font(true))
+            }),
+            (3, "b2-font", |c| {
+                call(c, |a| a.invoke_set_system_font(false));
+                section(c, "player")
+            }),
+            (2, "b2-player", |c| {
+                call(c, |a| {
+                    a.invoke_search("https://music.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI".into())
+                })
+            }),
+            (10, "b2-list", |c| println!("list: {:?}, {} songs", c.app().get_list_title().as_str(), c.shown().len())),
+        ],
+        "beta2-account" => vec![
+            (6, "", |c| {
+                c.player.set_volume(0.0);
+                let new = |k: &str| crate::db::NewSong {
+                    key: k.into(),
+                    title: k.into(),
+                    artist: "A".into(),
+                    ..Default::default()
+                };
+                for k in ["old1", "old2", "old3", "old4", "old5"] {
+                    let id = c.db.upsert(Source::YouTube, &new(k), true).unwrap();
+                    _ = c.db.set_liked(id, true);
+                }
+                c.yt_enter(crate::account::Session {
+                    cookies: "SID=x; SAPISID=mock".into(),
+                    visitor: "Cgmock".into(),
+                    ..Default::default()
+                })
+            }),
+            (6, "", |c| section(c, "youtube")),
+            (3, "b2-yt", |c| call(c, |a| a.invoke_ask_old_likes())),
+            (2, "b2-old-likes", |c| call(c, |a| a.invoke_send_old_likes())),
+            (12, "", |c| {
+                println!("waiting: {:?}", c.db.setting("youtube_waiting"));
+                call(c, |a| {
+                    a.invoke_set_yt_privacy("UNLISTED".into());
+                    a.invoke_yt_new_playlist("Shared".into(), 0)
+                })
+            }),
+            (4, "b2-yt-new", |c| {
+                now(c, "playlist");
+                c.open(View::Home)
+            }),
+            (6, "b2-home", |c| {
+                let shelves = c.app().get_shelves();
+                let song = shelves.iter().flat_map(|s| s.songs.iter().collect::<Vec<_>>()).find(|s| s.hide);
+                let card = shelves.iter().flat_map(|s| s.cards.iter().collect::<Vec<_>>()).find(|s| s.hide);
+                println!("can hide: {:?}, {:?}", song.as_ref().map(|s| &s.title), card.as_ref().map(|s| &s.title));
+                call(c, move |a| {
+                    if let Some(s) = song {
+                        a.invoke_hide_song(s.id)
+                    }
+                    if let Some(k) = card {
+                        a.invoke_hide_card(k)
+                    }
+                });
+            }),
+            (4, "b2-home-less", |c| now(c, "hidden")),
         ],
         "account" => vec![
             (6, "", |c| {
