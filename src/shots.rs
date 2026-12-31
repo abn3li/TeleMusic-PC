@@ -540,6 +540,20 @@ fn stops(tour: &str) -> Vec<Stop> {
             }),
             (16, "", |c| println!("again: {} lines, looking {}", c.lines.len(), c.app().get_lyrics_looking())),
         ],
+        // The closed player stays out of sight while the window grows.
+        "resize" => vec![
+            (8, "", |c| c.ui.window().set_size(slint::LogicalSize::new(1000.0, 560.0))),
+            (3, "small", |c| {
+                c.ui.window().set_size(slint::LogicalSize::new(1000.0, 860.0));
+                for (ms, name) in [(30, "grown-30"), (100, "grown-100"), (200, "grown-200")] {
+                    let dir = PathBuf::from(std::env::var_os("TELEMUSIC_SHOTS").unwrap());
+                    Timer::single_shot(Duration::from_millis(ms), move || shoot(&dir, name));
+                }
+            }),
+            (3, "", |c| c.app().set_player_open(true)),
+            (3, "opened", |c| c.app().set_player_open(false)),
+            (3, "closed", |_| {}),
+        ],
         "beta2" => vec![
             (13, "", |c| {
                 c.player.set_volume(0.0);
