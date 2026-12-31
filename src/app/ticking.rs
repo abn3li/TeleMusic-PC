@@ -76,6 +76,7 @@ impl Core {
             }
             return;
         }
+        self.upgrade_tick(&now);
         // Another take of the song, or only a piece of it.
         let song_length = self.current.as_ref().map_or(0, |s| s.duration);
         if self.copy.is_some()
@@ -187,9 +188,6 @@ impl Core {
 
     /// Whether the song can sound at once: here already, or its link known.
     pub fn is_ready(&self, song: &Song) -> bool {
-        if self.wants_better(song) && self.addons.looking(song.id) {
-            return false;
-        }
         here(song) || song.source == Source::Telegram || self.links.get(&song.key).is_some_and(|l| l.fresh())
     }
 

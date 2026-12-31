@@ -11,7 +11,10 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -143,12 +146,34 @@ struct Shared {
     changed: Condvar,
 }
 
-/// Stops the download (and wakes a waiting reader) when dropped or told to.
-#[derive(Clone)]
-pub struct Stopper(Arc<Shared>);
+/// Tells one reader to give up, also while it waits.
+pub struct Stopper {
+    shared: Arc<Shared>,
+    gone: Arc<AtomicBool>,
+}
 
 impl Stopper {
     pub fn stop(&self) {
+        // Under the lock, so a reader about to wait hears of it.
+        let _state = self.shared.state.lock().unwrap();
+        self.gone.store(true, Relaxed);
+        self.shared.changed.notify_all();
+    }
+    /// The part of the file that can be read on from here without waiting; 1 when it lasts to
+    /// the end.
+    pub fn ahead(&self) -> f64 {
+        let s = self.shared.state.lock().unwrap();
+        let left = s.have.len() - s.want.min(s.have.len());
+        let here = s.have[s.want..].iter().take_while(|h| **h).count();
+        if here == left { 1.0 } else { here as f64 / s.have.len() as f64 }
+    }
+}
+
+/// The download ends with its last reader.
+struct Wanted(Arc<Shared>);
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
         self.0.state.lock().unwrap().closed = true;
         self.0.changed.notify_all();
     }
@@ -156,9 +181,19 @@ impl Stopper {
 
 pub struct StreamFile {
     shared: Arc<Shared>,
-    file: File,
+    file: Arc<File>,
     pos: u64,
     len: u64,
+    gone: Arc<AtomicBool>,
+    wanted: Arc<Wanted>,
+}
+
+/// Reads at a place without moving the file's own, which several readers share.
+fn read_at(file: &File, buf: &mut [u8], at: u64) -> io::Result<usize> {
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(file, buf, at);
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::read_at(file, buf, at);
 }
 
 impl StreamFile {
@@ -166,13 +201,31 @@ impl StreamFile {
         self.len
     }
     pub fn stopper(&self) -> Stopper {
-        Stopper(self.shared.clone())
+        Stopper { shared: self.shared.clone(), gone: self.gone.clone() }
     }
-}
-
-impl Drop for StreamFile {
-    fn drop(&mut self) {
-        self.stopper().stop();
+    /// Another reader of the same file, from its start.
+    pub fn again(&self) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            file: self.file.clone(),
+            pos: 0,
+            len: self.len,
+            gone: Arc::default(),
+            wanted: self.wanted.clone(),
+        }
+    }
+    /// How much is here without a gap, from the start.
+    pub fn arrived(&self) -> u64 {
+        let whole = self.shared.state.lock().unwrap().have.iter().take_while(|h| **h).count();
+        (whole as u64 * CHUNK as u64).min(self.len)
+    }
+    /// How much is here in all, also past a gap.
+    pub fn got(&self) -> u64 {
+        let pieces = self.shared.state.lock().unwrap().have.iter().filter(|h| **h).count();
+        (pieces as u64 * CHUNK as u64).min(self.len)
+    }
+    pub fn failed(&self) -> bool {
+        self.shared.state.lock().unwrap().failed.is_some()
     }
 }
 
@@ -186,7 +239,7 @@ impl Read for StreamFile {
         state.want = i;
         let inside = self.pos % CHUNK as u64;
         while !state.have[i] && !(state.part.0 == i && state.part.1 > inside) {
-            if state.closed {
+            if self.gone.load(Relaxed) {
                 return Err(io::Error::other("stopped"));
             }
             if let Some(e) = &state.failed {
@@ -202,8 +255,7 @@ impl Read for StreamFile {
         drop(state);
         let end = (i as u64 * CHUNK as u64 + there).min(self.len);
         let n = buf.len().min((end - self.pos) as usize);
-        self.file.seek(SeekFrom::Start(self.pos))?;
-        let n = self.file.read(&mut buf[..n])?;
+        let n = read_at(&self.file, &mut buf[..n], self.pos)?;
         self.pos += n as u64;
         Ok(n)
     }
@@ -241,7 +293,14 @@ pub async fn open(origin: Origin, dest: PathBuf, done: impl FnOnce(PathBuf) + Se
         }),
         changed: Condvar::new(),
     });
-    let reader = StreamFile { shared: shared.clone(), file: File::open(&part)?, pos: 0, len };
+    let reader = StreamFile {
+        shared: shared.clone(),
+        file: File::open(&part)?.into(),
+        pos: 0,
+        len,
+        gone: Arc::default(),
+        wanted: Arc::new(Wanted(shared.clone())),
+    };
     tokio::spawn(async move {
         let result = fill(&origin, &shared, out, len).await;
         match result {
@@ -409,6 +468,25 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_readers_share_a_download() {
+        let d = dest("share");
+        let first = open(Origin::Bytes(data(), Duration::from_millis(20)), d.clone(), |_| ()).await.unwrap();
+        let mut second = first.again();
+        // One going away leaves the download to the other.
+        first.stopper().stop();
+        drop(first);
+        tokio::task::spawn_blocking(move || {
+            let mut got = vec![];
+            second.read_to_end(&mut got).unwrap();
+            assert!(got == data() && second.arrived() == second.len() && second.stopper().ahead() == 1.0);
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        std::fs::remove_file(d).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

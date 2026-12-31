@@ -20,6 +20,10 @@ use std::{
 
 const BLOCK_FRAMES: usize = 2048;
 const BLOCKS: usize = 24; // about a second
+/// One copy of a song goes over into another in this time.
+const SWAP_FADE: Duration = Duration::from_millis(80);
+/// Copies this far apart in length aren't the same recording.
+const OTHER_LENGTH: Duration = Duration::from_secs(4);
 
 pub enum Input {
     File(File),
@@ -37,6 +41,8 @@ struct Status {
     error: Mutex<Option<String>>,
     /// Frames to fade out over, 0 while the song isn't on its way out.
     fade_out: AtomicU64,
+    /// It fades over the same song, not another.
+    even: AtomicBool,
     loudness: Mutex<Option<Loudness>>,
 }
 
@@ -69,6 +75,16 @@ struct Pipe {
     gain: f32,
     /// Bit-perfect: samples pass untouched.
     exact: bool,
+    /// Silent until this other copy of the song reaches the same moment.
+    after: Option<After>,
+    even: bool,
+}
+
+struct After {
+    other: Arc<Status>,
+    /// Where this one takes over, and how long the other fades, both in the other's frames.
+    frame: u64,
+    over: u64,
 }
 
 /// Where a song's sound goes.
@@ -106,14 +122,18 @@ impl Pipe {
     /// How far the crossfade is, worked out once a frame.
     fn fade(&mut self) {
         use std::f32::consts::FRAC_PI_2;
+        // Two different songs would dip halfway in a straight fade, one and the same would swell
+        // in a curved one.
+        let curve = |x: f32, even: bool| if even { x } else { (x * FRAC_PI_2).sin() };
         self.gain = 1.0;
         if self.heard < self.fade_in {
-            self.gain = (self.heard as f32 / self.fade_in as f32 * FRAC_PI_2).sin();
+            self.gain = curve(self.heard as f32 / self.fade_in as f32, self.even);
         }
         self.heard += 1;
         let out = self.status.fade_out.load(Relaxed);
         if out > 0 {
-            self.gain *= (self.fading.min(out) as f32 / out as f32 * FRAC_PI_2).cos();
+            let left = 1.0 - self.fading.min(out) as f32 / out as f32;
+            self.gain *= curve(left, self.status.even.load(Relaxed));
             self.fading += 1;
         }
     }
@@ -153,6 +173,15 @@ impl Iterator for Pipe {
             }
         }
         if self.counted == 0 {
+            if let Some(a) = &self.after {
+                if a.other.frames.load(Relaxed) < a.frame && !a.other.finished.load(Relaxed) {
+                    self.silence = self.channels.get() as usize - 1;
+                    return Some(0.0);
+                }
+                a.other.even.store(true, Relaxed);
+                a.other.fade_out.store(a.over, Relaxed);
+                self.after = None;
+            }
             self.fade();
         }
         let sample = if self.exact { self.current[self.at] } else { self.current[self.at] * self.gain };
@@ -194,6 +223,24 @@ struct Track {
     channels: u16,
 }
 
+impl Track {
+    fn place(&self) -> Duration {
+        let s = &self.status;
+        let played = self.playing.as_ref().map_or(0, |(_, rate)| s.frames.load(Relaxed) * 1000 / *rate as u64);
+        Duration::from_millis(s.start_ms.load(Relaxed) + played)
+    }
+}
+
+/// Another copy of the song playing, about to take over.
+struct Coming {
+    track: Track,
+    at: Duration,
+    /// How long the song should be, 0 when that's not known.
+    length: Duration,
+    /// Kept until the device is free, for bit-perfect output.
+    format: Option<Format>,
+}
+
 impl Drop for Track {
     fn drop(&mut self) {
         if let Some(s) = &self.stopper {
@@ -219,6 +266,9 @@ pub struct Player {
     track: Option<Track>,
     /// The song before, still fading out.
     leaving: Option<(Track, Duration)>,
+    coming: Option<Coming>,
+    /// How the last swap went, until it's asked.
+    swapped: Option<Result<(), String>>,
     pub sound: Arc<Sound>,
     paused: bool,
     volume: f32,
@@ -235,6 +285,8 @@ impl Player {
             device_lost: Arc::default(),
             track: None,
             leaving: None,
+            coming: None,
+            swapped: None,
             sound: Arc::default(),
             paused: false,
             volume: 1.0,
@@ -265,6 +317,8 @@ impl Player {
 
     pub fn play(&mut self, input: Input, extension: &str, from: Duration, level: f32) -> Result<()> {
         self.track = None;
+        self.coming = None;
+        self.swapped = None;
         self.inexact = None;
         if self.exact {
             // The mixer's own hold on the device would be in the way.
@@ -273,6 +327,38 @@ impl Player {
         } else {
             self.open_device()?;
         }
+        let fade_in = self.leaving.as_ref().map_or(Duration::ZERO, |l| l.1);
+        self.track = Some(Self::load(input, extension, from, fade_in, level)?);
+        Ok(())
+    }
+
+    /// Brings in another copy of the song playing, unheard until the song gets to `at`.
+    pub fn swap(&mut self, input: Input, extension: &str, at: Duration, length: Duration, level: f32) -> Result<()> {
+        self.coming = None;
+        if self.track.is_some() && self.leaving.is_none() {
+            let track = Self::load(input, extension, at, SWAP_FADE, level)?;
+            self.coming = Some(Coming { track, at, length, format: None });
+        }
+        Ok(())
+    }
+
+    /// Says once that the other copy took over, or why it can't.
+    pub fn swap_result(&mut self) -> Option<Result<(), String>> {
+        self.swapped.take()
+    }
+
+    pub fn swapping(&self) -> bool {
+        self.coming.is_some()
+    }
+
+    /// Whether the song playing goes on for this part of it without the network.
+    pub fn lasts(&self, part: f64) -> bool {
+        let safe = |s: &Stopper| s.ahead() >= part.min(1.0);
+        self.track.as_ref().is_some_and(|t| t.playing.is_some() && t.stopper.as_ref().is_none_or(safe))
+    }
+
+    /// Reads a song on a thread of its own.
+    fn load(input: Input, extension: &str, from: Duration, fade_in: Duration, level: f32) -> Result<Track> {
         let status = Arc::new(Status::default());
         status.start_ms.store(from.as_millis() as u64, Relaxed);
         let (format_tx, format) = channel();
@@ -298,7 +384,7 @@ impl Player {
                 *st.error.lock().unwrap() = Some(format!("{e:#}"));
             }
         })?;
-        self.track = Some(Track {
+        Ok(Track {
             status,
             format,
             blocks: Some(blocks),
@@ -306,11 +392,10 @@ impl Player {
             stopper,
             playing: None,
             duration: None,
-            fade_in: self.leaving.as_ref().map_or(Duration::ZERO, |l| l.1),
+            fade_in,
             level,
             channels: 0,
-        });
-        Ok(())
+        })
     }
 
     /// The device for this song only, or None with the reason kept.
@@ -341,20 +426,18 @@ impl Player {
         None
     }
 
-    /// Call often: starts the sound once the song's format is known, and says where it is.
-    pub fn poll(&mut self) -> Now {
-        let arrived = self.track.as_ref().filter(|t| t.playing.is_none()).and_then(|t| t.format.try_recv().ok());
-        if let Some(f) = arrived {
-            let alone = if self.exact { self.open_alone(&f) } else { None };
-            // Better heard through the mixer than not at all.
-            if alone.is_none()
-                && let Err(e) = self.open_device()
-            {
-                return Now { error: Some(format!("{e:#}")), no_device: true, ..Default::default() };
-            }
-            let Some(t) = &mut self.track else { return Now::default() };
+    /// Gives the song a way to the sound device.
+    fn connect(&mut self, t: &mut Track, f: Format, after: Option<After>) -> Result<()> {
+        let alone = if self.exact { self.open_alone(&f) } else { None };
+        // Better heard through the mixer than not at all.
+        if alone.is_none() {
+            self.open_device()?;
+        }
+        {
             let pipe = Pipe {
                 exact: alone.is_some(),
+                even: after.is_some(),
+                after,
                 blocks: t.blocks.take().expect("the format arrives once"),
                 current: vec![],
                 at: 0,
@@ -382,11 +465,85 @@ impl Player {
                     out.append(pipe);
                     Out::Mixed(out)
                 }
-                (None, None) => return Now::default(),
+                (None, None) => anyhow::bail!("No sound device"),
             };
             t.channels = f.channels.get();
             t.duration = f.duration;
             t.playing = Some((out, f.rate.get()));
+        }
+        Ok(())
+    }
+
+    /// Lets the other copy take over once it's ready and the song is there. True when it did.
+    fn meet(&mut self) -> Result<bool, String> {
+        let (Some(c), Some(t)) = (&mut self.coming, &self.track) else { return Ok(false) };
+        if let Some(e) = c.track.status.error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        let place = t.place();
+        if c.track.playing.is_some() {
+            if c.track.status.frames.load(Relaxed) == 0 {
+                return Ok(false);
+            }
+            let (c, t) = (self.coming.take(), self.track.take());
+            self.leaving = t.map(|t| (t, SWAP_FADE));
+            self.track = c.map(|c| c.track);
+            return Ok(true);
+        }
+        if c.format.is_none() {
+            let Ok(f) = c.track.format.try_recv() else { return Ok(false) };
+            if let Some(d) = f.duration.filter(|d| !c.length.is_zero() && d.abs_diff(c.length) > OTHER_LENGTH) {
+                return Err(format!("it's {} s long, not {}", d.as_secs(), c.length.as_secs()));
+            }
+            c.format = Some(f);
+        }
+        // Came too late: the caller tries again further on.
+        let late = if self.exact { place > c.at + Duration::from_millis(250) } else { place + SWAP_FADE > c.at };
+        let Some(rate) = t.playing.as_ref().map(|p| p.1).filter(|_| !late) else {
+            self.coming = None;
+            return Ok(false);
+        };
+        if self.exact && place < c.at {
+            return Ok(false);
+        }
+        let started = Duration::from_millis(t.status.start_ms.load(Relaxed));
+        let frames = |d: Duration| (d.as_secs_f64() * rate as f64) as u64;
+        let after =
+            After { other: t.status.clone(), frame: frames(c.at.saturating_sub(started)), over: frames(SWAP_FADE) };
+        let Some(mut c) = self.coming.take() else { return Ok(false) };
+        let Some(f) = c.format.take() else { return Ok(false) };
+        if self.exact {
+            // Two can't have the device to themselves: this one goes first.
+            (self.track, self.device, self.inexact) = (None, None, None);
+            c.track.fade_in = Duration::ZERO;
+            let done = self.connect(&mut c.track, f, None);
+            self.track = Some(c.track);
+            return done.map(|()| true).map_err(|e| format!("{e:#}"));
+        }
+        self.connect(&mut c.track, f, Some(after)).map_err(|e| format!("{e:#}"))?;
+        self.coming = Some(c);
+        Ok(false)
+    }
+
+    /// Call often: starts the sound once the song's format is known, and says where it is.
+    pub fn poll(&mut self) -> Now {
+        let arrived = self.track.as_ref().filter(|t| t.playing.is_none()).and_then(|t| t.format.try_recv().ok());
+        if let Some(f) = arrived
+            && let Some(mut t) = self.track.take()
+        {
+            let done = self.connect(&mut t, f, None);
+            self.track = Some(t);
+            if let Err(e) = done {
+                return Now { error: Some(format!("{e:#}")), no_device: true, ..Default::default() };
+            }
+        }
+        match self.meet() {
+            Ok(true) => self.swapped = Some(Ok(())),
+            Ok(false) => {}
+            Err(e) => {
+                self.coming = None;
+                self.swapped = Some(Err(e));
+            }
         }
         let Some(t) = &self.track else { return Now::default() };
         let s = &t.status;
@@ -403,9 +560,8 @@ impl Player {
                 self.leaving = None;
             }
         }
-        let played = t.playing.as_ref().map_or(0, |(_, rate)| s.frames.load(Relaxed) * 1000 / *rate as u64);
         Now {
-            position: Duration::from_millis(s.start_ms.load(Relaxed) + played),
+            position: t.place(),
             duration: t.duration,
             loading: t.playing.is_none() || s.waiting.load(Relaxed),
             finished: s.finished.load(Relaxed),
@@ -415,6 +571,8 @@ impl Player {
     }
 
     pub fn seek(&mut self, to: Duration) {
+        // It was to come in at another moment.
+        self.coming = None;
         let Some(t) = &self.track else { return };
         let generation = t.status.generation.fetch_add(1, Relaxed) + 1;
         t.status.frames.store(0, Relaxed);
@@ -424,6 +582,7 @@ impl Player {
 
     fn outputs(&self) -> impl Iterator<Item = &Out> {
         let tracks = self.track.iter().chain(self.leaving.iter().map(|l| &l.0));
+        let tracks = tracks.chain(self.coming.iter().map(|c| &c.track));
         tracks.filter_map(|t| t.playing.as_ref()).map(|p| &p.0)
     }
 
@@ -443,11 +602,14 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.track = None;
+        self.coming = None;
+        self.swapped = None;
         self.leaving = None;
     }
 
     /// The song goes on, and fades out over the next one.
     pub fn hand_over(&mut self, over: Duration) {
+        self.coming = None;
         self.leaving = self.track.take().map(|t| (t, over));
     }
 
@@ -600,6 +762,66 @@ mod tests {
         assert!(p.path().is_some_and(|x| x.0 == 44100 && x.1 == 2));
         p.stop();
         _ = std::fs::remove_file(file);
+    }
+
+    // One copy takes over from another at the same moment of the song: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn a_better_copy_takes_over() {
+        let dir = std::env::temp_dir().join(format!("telemusic-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |name: &str, seconds: &str, rate: &str| {
+            let file = dir.join(name);
+            let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i"];
+            let more = ["-ac", "2", "-ar", rate];
+            let sound = format!("sine=d={seconds}");
+            let made = std::process::Command::new("ffmpeg").args(args).arg(sound).args(more).arg(&file).status();
+            assert!(made.unwrap().success());
+            file
+        };
+        // Rates most sound devices take as they are.
+        let (first, better) = (make("a.mp3", "20", "44100"), make("b.flac", "20", "48000"));
+        let short = make("c.flac", "9", "96000");
+        let open = |p: &Path| Input::File(File::open(p).unwrap());
+        for exact in [false, true] {
+            let mut p = Player::new();
+            p.exact = exact;
+            p.set_volume(0.0);
+            p.play(open(&first), "mp3", Duration::ZERO, 0.0).unwrap();
+            wait(&mut p, "first", |n| n.position > Duration::from_millis(500));
+            let (from, clock) = (p.poll().position, std::time::Instant::now());
+            let length = Duration::from_secs(20);
+            p.swap(open(&short), "flac", from + Duration::from_secs(1), length, 0.0).unwrap();
+            let done = |p: &mut Player| {
+                let begun = std::time::Instant::now();
+                loop {
+                    let now = p.poll();
+                    if let Some(r) = p.swap_result() {
+                        return (now.position, r);
+                    }
+                    assert!(begun.elapsed() < Duration::from_secs(5));
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            let (place, why) = done(&mut p);
+            assert!(why.is_err() && place < Duration::from_secs(2));
+            let at = p.poll().position + Duration::from_secs(1);
+            p.swap(open(&better), "flac", at, length, 0.0).unwrap();
+            let (place, why) = done(&mut p);
+            assert!(why.is_ok() && place >= at && !p.swapping(), "{why:?}");
+            assert_eq!(p.path().unwrap().0, 48000);
+            let end = wait(&mut p, "after", |n| n.position > at + Duration::from_millis(700));
+            let off = (end.position - from).as_secs_f64() - clock.elapsed().as_secs_f64();
+            println!("exact {} ({:?}): {off:.3} s off after the swap", p.is_exact(), p.inexact);
+            assert!(off.abs() < if exact { 0.6 } else { 0.12 } && p.leaving.is_none(), "{off}");
+            // A seek before the moment calls it off.
+            p.swap(open(&better), "flac", end.position + Duration::from_secs(2), length, 0.0).unwrap();
+            p.seek(Duration::from_secs(10));
+            assert!(!p.swapping());
+            wait(&mut p, "seek", |n| !n.loading && n.position > Duration::from_millis(10_200));
+            p.stop();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // Takes the sound device over for two seconds, silent: cargo test -- --ignored

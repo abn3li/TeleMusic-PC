@@ -5,6 +5,7 @@
 Most of what the first beta was missing from TeleMusic for Android.
 
 ### New
+- **Auto Upgrade**: with an addon that has lossless copies, a song starts at once with the original and goes over to the lossless copy while it plays, at the same moment of the song. The player shows how much of it has arrived
 - **YouTube copies**: when Telegram can't play a song, the same one on YouTube Music plays. You can turn this off in Settings › Player
 - **Playlist covers**: pick one of the playlist's own songs' covers, or a picture of yours
 - **Find Lyrics**: the search button beside the lyrics shows what each source has, and takes a title and artist you type. Settings › Lyrics chooses which sources are asked
@@ -14,6 +15,9 @@ Most of what the first beta was missing from TeleMusic for Android.
 - **Spotify albums**: the ones you saved, once you're signed in with your Client ID
 - **DNS** at an address of your own, encrypted or plain
 - **Windows Font** in place of the app's own letters
+
+### Fixed
+- The closed player no longer shows at the bottom while the window is resized
 
 ### Missing features
 In TeleMusic for Android, but not here yet:

@@ -741,20 +741,6 @@ impl Asker {
         self.live().copies.get(&id).filter(|c| c.until > Instant::now()).cloned()
     }
 
-    /// The copy, waited for only so long; the search goes on after that for the next time.
-    pub async fn wait(self, song: Song, time: Duration) -> Option<Copy> {
-        let id = song.id;
-        let end = Instant::now() + time;
-        let me = self.clone();
-        let mut own = tokio::spawn(async move { me.look(&song).await });
-        _ = tokio::time::timeout(time, &mut own).await;
-        // Someone else was already looking.
-        while self.live().looking.contains(&id) && Instant::now() < end {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        self.known(id)
-    }
-
     /// Words from the addons, as (plain, synced): timed ones first.
     pub async fn lyrics(&self, title: &str, artist: &str) -> Option<(String, String)> {
         let mut words = None;
@@ -1211,13 +1197,10 @@ mod tests {
         let addon = asker(vec![]).read(&at).await.unwrap();
         let ask = asker(vec![addon.clone()]);
         let s = song("Run", "Joji", 200);
-        let (a, b) = tokio::join!(
-            ask.clone().wait(s.clone(), Duration::from_secs(5)),
-            ask.clone().wait(s.clone(), Duration::from_secs(5))
-        );
-        assert!(a.is_none() && b.is_none() && ask.live().misses.contains_key(&7));
+        tokio::join!(ask.look(&s), ask.look(&s));
+        assert!(ask.known(7).is_none() && ask.live().misses.contains_key(&7));
         let before = asked.lock().unwrap().len();
-        assert!(ask.clone().wait(s, Duration::from_secs(5)).await.is_none());
+        ask.look(&s).await;
         assert_eq!((asked.lock().unwrap().len(), before), (before, 2));
         // Something lossy isn't a better copy.
         let lossy = Track {

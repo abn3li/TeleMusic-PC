@@ -29,7 +29,7 @@ The desktop version of [TeleMusic for Android](https://github.com/abn3li/TeleMus
 - **YouTube Music**: search, stream and download without an account. Sign in for your own Home, playlists and likes.
 - **Import**: Spotify and YouTube playlists by link. Paste a YouTube link into Search to open it.
 - **Files on your PC**: add a folder, and the files stay where they are.
-- **Addons**: servers you add by link, for lossless copies and more lyrics.
+- **Addons**: servers you add by link, for lossless copies and more lyrics. The song starts at once, then goes over to the lossless copy as it plays.
 
 ### Player
 - **Classic**: pages in the cover's colours, with moving covers for songs that have one.

@@ -12,9 +12,6 @@ use crate::{
 use anyhow::{Context, Result};
 use std::{future::Future, path::Path, time::Duration};
 
-/// How long a song waits for its better copy before the original plays.
-pub const ADDON_WAIT: Duration = Duration::from_secs(6);
-
 const SKIP_FADE: Duration = Duration::from_millis(400);
 
 impl Core {
@@ -54,6 +51,7 @@ impl Core {
         self.resume_at = from;
         self.current = Some(song.clone());
         self.copy = None;
+        self.upgrade = None;
         if from.is_zero() {
             _ = self.db.played(song.id);
             self.keep_queue();
@@ -62,25 +60,18 @@ impl Core {
         self.show_current(changed);
 
         let standing = self.standing_in(song.id);
-        let better = (!standing && self.wants_better(&song)).then(|| self.addons.asker());
-        // A copy already found is played instead of a kept original; one still to be found is
-        // for the next time. A copy whose addon is gone gives way to the original.
-        let kept = song.path.as_ref().filter(|p| {
-            !standing
-                && Path::new(p).is_file()
-                && if addons::is_copy(p) {
-                    better.is_some() || self.offline
-                } else {
-                    better.as_ref().is_none_or(|b| b.known(song.id).is_none())
-                }
-        });
+        let better = !standing && self.wants_better(&song);
+        // A copy whose addon is gone gives way to the original.
+        let kept = song
+            .path
+            .as_ref()
+            .filter(|p| !standing && Path::new(p).is_file() && (better || self.offline || !addons::is_copy(p)));
         if let Some(path) = kept {
             let ext = Path::new(path).extension().unwrap_or_default().to_string_lossy().into_owned();
             if addons::is_copy(path) {
                 self.copy = Some(("Addon".into(), ext.to_uppercase()));
-            } else if let Some(b) = better {
-                let song = song.clone();
-                self.rt.spawn(async move { b.look(&song).await });
+            } else if better {
+                self.begin_upgrade(&song);
             }
             let result = std::fs::File::open(path)
                 .context("Couldn't open the file")
@@ -101,41 +92,25 @@ impl Core {
         if standing {
             return self.start_twin(song, from, level);
         }
+        if better {
+            self.begin_upgrade(&song);
+        }
         let dest = self.data.join("cache").join(format!("{}.{}", song.id, extension(&song)));
         let origin = self.origin(&song);
         let id = song.id;
-        let copies = self.data.join("cache");
-        let wanted = song.clone();
         let work = async move {
-            // Both at once: when no addon has it, the original has lost no time.
-            let origin = tokio::spawn(origin);
-            if let Some(better) = better
-                && let Some(copy) = better.wait(wanted, ADDON_WAIT).await
-            {
-                origin.abort();
-                let dest = copies.join(format!("{id}.addon.{}", copy.ext));
-                let stream = stream::open(stream::Origin::Addon(copy.clone()), dest, move |path| {
-                    on_ui(move |c| c.cached(id, &path))
-                })
-                .await?;
-                return Ok((stream, None, Some(copy)));
-            }
-            let (origin, link) = origin.await??;
+            let (origin, link) = origin.await?;
             let stream = stream::open(origin, dest, move |path| on_ui(move |c| c.cached(id, &path))).await?;
-            anyhow::Ok((stream, link, None))
+            anyhow::Ok((stream, link))
         };
         self.spawn(work, move |c, r| {
-            if let Ok((_, Some((video, link)), _)) = &r {
+            if let Ok((_, Some((video, link)))) = &r {
                 c.links.insert(video.clone(), link.clone());
             }
             if c.ticket != ticket {
                 return;
             }
-            let result = r.and_then(|(stream, _, copy)| {
-                let ext = copy.as_ref().map_or(extension(&song), |k| k.ext);
-                c.copy = copy.map(|k| (k.from, k.detail));
-                c.player.play(Input::Stream(stream), ext, from, level)
-            });
+            let result = r.and_then(|(stream, _)| c.player.play(Input::Stream(stream), extension(&song), from, level));
             if let Err(e) = result {
                 c.failed(format!("{e:#}"));
             }

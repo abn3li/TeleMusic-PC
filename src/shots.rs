@@ -818,6 +818,46 @@ fn stops(tour: &str) -> Vec<Stop> {
                 println!("handed over: {:?} {:?}", c.app().get_yt_state().as_str(), c.app().get_yt_error().as_str())
             }),
         ],
+        // A copy that arrives slowly, or breaks off: the song never stops for it.
+        "upgrade" => {
+            fn at(c: &mut Core) {
+                println!(
+                    "{} {:?} playing={} buffering={} copy={}",
+                    c.app().get_time_now(),
+                    c.app().get_quality().as_str(),
+                    c.app().get_playing(),
+                    c.app().get_buffering(),
+                    c.copy.is_some()
+                );
+            }
+            let mut out: Vec<Stop> = vec![
+                (18, "", |c| {
+                    c.app().set_dialog("".into());
+                    let id = a_playlist(c);
+                    c.open(View::Page { id, params: String::new() })
+                }),
+                (12, "", |c| {
+                    c.player.set_volume(0.0);
+                    c.quick = c.shown().iter().map(|s| s.id).take(4).collect();
+                    c.addon_find(std::env::var("TELEMUSIC_ADDON").unwrap_or_default());
+                }),
+                (4, "", |c| c.addon_add()),
+                (2, "", |c| {
+                    c.play_list(c.quick.clone(), 0);
+                    c.app().set_player_open(true);
+                }),
+            ];
+            out.extend((0..7).map(|_| (2, "", at as fn(&mut Core))));
+            out.push((1, "upgrading", |c| c.set_playing(false)));
+            out.push((4, "", at));
+            out.push((1, "", |c| {
+                c.set_playing(true);
+                c.seek_to(Duration::from_secs(60))
+            }));
+            out.extend((0..8).map(|_| (2, "", at as fn(&mut Core))));
+            out.push((1, "upgraded", |_| {}));
+            out
+        }
         "addons" => vec![
             (18, "", |c| {
                 if std::env::var("TELEMUSIC_LIGHT").is_ok() {
@@ -837,7 +877,9 @@ fn stops(tour: &str) -> Vec<Stop> {
                 let id = c.addons.list[0].manifest.id.clone();
                 c.addon_set(&id, "quality", "Hi-Res");
                 c.addon_set(&id, "key", "trial-key");
-                c.play_list(c.quick.clone(), 0);
+                let ids = c.quick.clone();
+                c.play_list(ids, 0);
+                watch(std::time::Instant::now(), "original");
             }),
             (28, "addon-settings", |c| {
                 now(c, "first song, 14 s on");

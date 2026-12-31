@@ -27,6 +27,7 @@ mod selection;
 mod sound;
 mod telegram_account;
 mod ticking;
+mod upgrade;
 
 use crate::{
     App, MainWindow, Shelf, account,
@@ -116,6 +117,8 @@ pub struct Core {
     pub better: [bool; 2],
     /// The addon the playing copy came from, and what kind of file it is.
     pub copy: Option<(String, String)>,
+    /// A better copy on its way to the song that plays.
+    pub upgrade: Option<upgrade::Upgrade>,
     pub addon_found: Option<addons::Addon>,
     pub prefetching: HashSet<String>,
     pub downloading: HashSet<i64>,
@@ -269,6 +272,7 @@ impl Core {
             addons,
             better: [true; 2],
             copy: None,
+            upgrade: None,
             addon_found: None,
             prefetching: HashSet::new(),
             downloading: HashSet::new(),
