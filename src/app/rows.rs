@@ -30,6 +30,7 @@ pub fn row(s: &Song) -> SongRow {
         downloaded: s.downloaded,
         selected: false,
         mark: "".into(),
+        hide: false,
         source: match s.source {
             Source::Telegram => "telegram",
             Source::YouTube => "youtube",
@@ -70,6 +71,7 @@ pub fn card(c: youtube::Card) -> Card {
         art: c.art.into(),
         round: c.artist,
         pinned: false,
+        hide: false,
         icon: "".into(),
     }
 }

@@ -120,6 +120,8 @@ pub struct Core {
     pub lines: Vec<lyrics::Line>,
     pub view: View,
     pub back: Vec<View>,
+    /// What tells YouTube an item on Home isn't wanted, by the item's id.
+    pub hides: HashMap<String, String>,
     /// What each source gave in Find Lyrics.
     pub lyric_finds: Vec<Option<crate::words::Lyrics>>,
     pub lyric_turn: u64,
@@ -268,6 +270,7 @@ impl Core {
             lines: vec![],
             view: View::Home,
             back: vec![],
+            hides: HashMap::new(),
             lyric_finds: vec![],
             lyric_turn: 0,
             visit: 0,

@@ -166,6 +166,40 @@ impl Core {
         });
     }
 
+    /// Takes a song or a card off Home, once YouTube knows it isn't wanted.
+    fn not_interested(&mut self, id: String) {
+        let Some(key) = self.hides.get(&id).cloned() else { return };
+        let http = self.http.clone();
+        self.spawn(async move { youtube::not_interested(&http, &key).await }, move |c, r| match r {
+            Ok(()) => {
+                c.hides.remove(&id);
+                c.off_home(&id);
+                c.toast("Removed from Home. YouTube will show less like it.")
+            }
+            Err(e) => c.toast(format!("Couldn't tell YouTube: {e:#}")),
+        });
+    }
+
+    fn off_home(&mut self, id: &str) {
+        let is_it = |s: i32| self.db.song(s as i64).is_some_and(|s| s.key == id);
+        for (shelf, ids) in self.home.iter_mut().zip(&mut self.home_ids) {
+            let at = shelf.songs.iter().position(|s| is_it(s.id));
+            if let Some(at) = at.filter(|a| *a < ids.len()) {
+                ids.remove(at);
+                shelf.songs = model(shelf.songs.iter().enumerate().filter(|s| s.0 != at).map(|s| s.1).collect());
+            }
+            if shelf.cards.iter().any(|k| k.id == id) {
+                shelf.cards = model(shelf.cards.iter().filter(|k| k.id != id).collect());
+            }
+        }
+        let empty = |s: &crate::Shelf| s.songs.row_count() + s.cards.row_count() == 0;
+        let (home, ids) = (std::mem::take(&mut self.home), std::mem::take(&mut self.home_ids));
+        (self.home, self.home_ids) = home.into_iter().zip(ids).filter(|s| !empty(&s.0)).unzip();
+        if self.view == View::Home && !self.offline {
+            self.app().set_shelves(model(self.home.clone()));
+        }
+    }
+
     pub fn play_mix(&mut self) {
         let mut ids: Vec<i64> = self
             .db
@@ -194,6 +228,12 @@ pub fn connect(app: &App) {
             c.play_list(ids, i as usize)
         }
     });
+    on!(app.on_hide_song, |c, id| {
+        if let Some(s) = c.db.song(id as i64) {
+            c.not_interested(s.key)
+        }
+    });
+    on!(app.on_hide_card, |c, card| c.not_interested(card.id.into()));
     on!(app.on_play_quick, |c, i| c.play_list(c.quick.clone(), i as usize));
     on!(app.on_play_mix, |c| c.play_mix());
 }

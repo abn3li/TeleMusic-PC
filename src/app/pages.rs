@@ -286,22 +286,23 @@ impl Core {
     }
 
     /// Shelves as the window wants them, and the ids of their songs.
-    pub fn shelve(&self, shelves: Vec<youtube::Shelf>) -> (Vec<Shelf>, Vec<Vec<i64>>) {
+    pub fn shelve(&mut self, shelves: Vec<youtube::Shelf>) -> (Vec<Shelf>, Vec<Vec<i64>>) {
         shelves
             .into_iter()
             .map(|s| {
+                self.hides.extend(s.hides);
+                // Only an account's Home learns from it.
+                let hides = |id: &str| crate::account::signed_in() && self.hides.contains_key(id);
                 let songs = self.keep_streams(&s.songs);
                 // Tiles win where a shelf has both: a row holds one kind.
                 let ids = songs.iter().map(|s| s.id).collect();
-                let songs = if s.cards.is_empty() { songs.iter().map(row).collect() } else { vec![] };
-                (
-                    Shelf {
-                        title: s.title.into(),
-                        songs: model(songs),
-                        cards: model(s.cards.into_iter().map(card).collect()),
-                    },
-                    ids,
-                )
+                let songs = if s.cards.is_empty() {
+                    songs.iter().map(|s| SongRow { hide: hides(&s.key), ..row(s) }).collect()
+                } else {
+                    vec![]
+                };
+                let cards = s.cards.into_iter().map(|k| crate::Card { hide: hides(&k.id), ..card(k) }).collect();
+                (Shelf { title: s.title.into(), songs: model(songs), cards: model(cards) }, ids)
             })
             .unzip()
     }

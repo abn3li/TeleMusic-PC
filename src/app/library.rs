@@ -114,6 +114,7 @@ impl Core {
                             art: art.into(),
                             round: false,
                             pinned: false,
+                            hide: false,
                         },
                     )
                 })
@@ -134,6 +135,7 @@ impl Core {
                             art: art.into(),
                             round: one == "artist",
                             pinned: false,
+                            hide: false,
                             icon: "".into(),
                         },
                     )
@@ -269,7 +271,7 @@ impl Core {
             for m in models {
                 for i in 0..m.row_count() {
                     if let Some(old) = m.row_data(i).filter(|r| r.id as i64 == id) {
-                        m.set_row_data(i, crate::SongRow { mark: old.mark, ..fresh.clone() });
+                        m.set_row_data(i, crate::SongRow { mark: old.mark, hide: old.hide, ..fresh.clone() });
                     }
                 }
             }

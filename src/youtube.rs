@@ -54,6 +54,8 @@ pub struct Shelf {
     pub title: String,
     pub songs: Vec<NewSong>,
     pub cards: Vec<Card>,
+    /// By a song's or card's id: what to send back when it isn't wanted.
+    pub hides: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -435,7 +437,7 @@ pub async fn discover(http: &reqwest::Client) -> Result<Vec<Shelf>> {
     if let Ok(v) = new {
         let cards: Vec<Card> = all(&v, "musicTwoRowItemRenderer").into_iter().filter_map(tile_card).take(30).collect();
         if !cards.is_empty() {
-            out.push(Shelf { title: "New albums and singles".into(), songs: vec![], cards });
+            out.push(Shelf { title: "New albums and singles".into(), songs: vec![], cards, hides: HashMap::new() });
         }
     }
     if let Ok(v) = charts {
@@ -869,6 +871,23 @@ fn tile_song(tile: &Value) -> Option<NewSong> {
     })
 }
 
+/// The key behind "Not interested" in an item's own menu.
+fn unwanted(item: &Value) -> Option<String> {
+    let menu = item["menu"]["menuRenderer"]["items"].as_array()?;
+    let choice =
+        menu.iter().map(|i| &i["menuServiceItemRenderer"]).find(|i| i["icon"]["iconType"] == "NOT_INTERESTED")?;
+    Some(choice["serviceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()?.to_owned())
+}
+
+/// Tells the account's Home that an item isn't wanted.
+pub async fn not_interested(http: &reqwest::Client, key: &str) -> Result<()> {
+    let r = post_mine(http, "feedback", json!({"feedbackTokens": [key]})).await?;
+    if r["feedbackResponses"][0]["isProcessed"] != true {
+        bail!("YouTube didn't take it");
+    }
+    Ok(())
+}
+
 fn shelves_in(v: &Value) -> Vec<Shelf> {
     all(v, "musicCarouselShelfRenderer")
         .into_iter()
@@ -876,10 +895,18 @@ fn shelves_in(v: &Value) -> Vec<Shelf> {
             let tiles = all(&s["contents"], "musicTwoRowItemRenderer");
             let mut songs = songs_in(&s["contents"]);
             songs.extend(tiles.iter().filter_map(|t| tile_song(t)));
+            let rows = all(&s["contents"], "musicResponsiveListItemRenderer");
+            let of_rows = rows.iter().filter_map(|r| Some((row_song(r)?.key, unwanted(r)?)));
+            let of_tiles = tiles.iter().filter_map(|t| {
+                let id = tile_song(t).map(|s| s.key).or_else(|| Some(tile_card(t)?.id))?;
+                Some((id, unwanted(t)?))
+            });
+            let hides = of_rows.chain(of_tiles).collect();
             Shelf {
                 title: runs(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]),
                 songs,
                 cards: tiles.iter().filter_map(|t| tile_card(t)).collect(),
+                hides,
             }
         })
         .filter(|s| !s.title.is_empty() && (!s.songs.is_empty() || !s.cards.is_empty()))
@@ -934,7 +961,8 @@ fn page_of(v: &Value) -> Page {
         let top: Vec<NewSong> = all(v, "musicShelfRenderer").into_iter().flat_map(songs_in).collect();
         if !top.is_empty() {
             page.songs = top.clone();
-            page.shelves.insert(0, Shelf { title: "Top songs".into(), songs: top, cards: vec![] });
+            page.shelves
+                .insert(0, Shelf { title: "Top songs".into(), songs: top, cards: vec![], hides: HashMap::new() });
         }
         page.subtitle = runs(&header["monthlyListenerCount"]);
     }
@@ -1070,6 +1098,23 @@ mod tests {
         println!("{r:?}, home: {:?}", home.as_ref().map(signed_out));
         assert_eq!(r.unwrap(), None);
         assert!(home.is_err() || signed_out(&home.unwrap()));
+    }
+
+    #[test]
+    fn finds_what_says_not_interested() {
+        let menu = json!({"menuRenderer": {"items": [
+            {"menuNavigationItemRenderer": {}},
+            {"menuServiceItemRenderer": {"icon": {"iconType": "NOT_INTERESTED"}, "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "T"}}}}]}});
+        let tile = |menu: Value| {
+            json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Kite"}]}, "menu": menu,
+            "navigationEndpoint": {"watchEndpoint": {"videoId": "v"}}}})
+        };
+        let page = |t: Value| {
+            json!({"musicCarouselShelfRenderer": {"contents": [t],
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "For you"}]}}}}})
+        };
+        assert_eq!(shelves_in(&page(tile(menu)))[0].hides["v"], "T");
+        assert!(shelves_in(&page(tile(json!({}))))[0].hides.is_empty());
     }
 
     #[test]

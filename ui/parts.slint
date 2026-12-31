@@ -343,6 +343,10 @@ export component SongItem inherits Rectangle {
                 title: "Use as Playlist Cover";
                 activated => { App.cover-set(root.song.art); }
             }
+            if root.song.hide && App.page == "home": MenuItem {
+                title: "Not Interested";
+                activated => { App.hide-song(root.song.id); }
+            }
             if App.list-is-library && App.page == "list": MenuItem {
                 title: "Remove from Library";
                 activated => { App.remove(root.song.id); }
@@ -444,6 +448,10 @@ export component CardMenu inherits Rectangle {
         Menu {
             MenuItem { title: "Play"; activated => { App.play-card(root.card); } }
             MenuItem { title: "Open"; activated => { App.open-card(root.card); } }
+            if root.card.hide && App.page == "home": MenuItem {
+                title: "Not Interested";
+                activated => { App.hide-card(root.card); }
+            }
             if App.nav == "library" && App.page == "grid": MenuItem {
                 title: root.card.pinned ? "Unpin" : "Pin to the Front";
                 activated => { App.pin(root.card); }

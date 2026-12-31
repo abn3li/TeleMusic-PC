@@ -2,12 +2,12 @@
 
 export struct SongRow {
     id: int, title: string, artist: string, album: string, time: string, art: string, liked: bool, downloaded: bool, source: string, selected: bool,
-    mark: string
+    mark: string, hide: bool                // YouTube can be told it isn't wanted
 }
 // `icon` draws a coloured tile in place of a cover.
 export struct Card {
     id: string, params: string, title: string, subtitle: string, art: string, round: bool, icon: string,
-    pinned: bool
+    pinned: bool, hide: bool
 }
 export struct Shelf { title: string, songs: [SongRow], cards: [Card] }
 export struct LyricSource { name: string, note: string, on: bool }
@@ -254,6 +254,8 @@ export global App {
     callback set-dns-own(string);
     in property <bool> system-font;
     callback set-system-font(bool);
+    callback hide-song(int);
+    callback hide-card(Card);
     callback cover-open();                  // of the open playlist
     callback cover-set(string);
     callback cover-picture();
