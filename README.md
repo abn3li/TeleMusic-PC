@@ -27,7 +27,7 @@ The desktop version of [TeleMusic for Android](https://github.com/abn3li/TeleMus
 ### Your music
 - **Telegram**: sync songs from your channels, groups and chats, or pick only the ones you want. They play while they download.
 - **YouTube Music**: search, stream and download without an account. Sign in for your own Home, playlists and likes.
-- **Import**: Spotify and YouTube playlists by link.
+- **Import**: Spotify and YouTube playlists by link. Paste a YouTube link into Search to open it.
 - **Files on your PC**: add a folder, and the files stay where they are.
 - **Addons**: servers you add by link, for lossless copies and more lyrics.
 

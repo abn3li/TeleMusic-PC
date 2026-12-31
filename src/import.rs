@@ -35,6 +35,40 @@ pub fn parse(text: &str) -> Result<Link> {
     bail!("Paste a Spotify or YouTube playlist link.")
 }
 
+/// What a link to YouTube opens.
+#[derive(Debug, PartialEq)]
+pub enum Pasted {
+    Video(String),
+    /// One of YouTube Music's own pages, by its id.
+    Page(String),
+}
+
+/// Reads a YouTube link; None for anything else, such as words to search for.
+pub fn pasted(text: &str) -> Option<Pasted> {
+    let text = text.trim();
+    let full = if text.contains("://") { text.to_owned() } else { format!("https://{text}") };
+    let url = reqwest::Url::parse(&full).ok().filter(|u| ["http", "https"].contains(&u.scheme()))?;
+    let id = |s: &str| {
+        let good = (2..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        good.then(|| s.to_owned())
+    };
+    let of = |k: &str| url.query_pairs().find(|q| q.0 == k).and_then(|q| id(&q.1));
+    let mut path = url.path_segments()?;
+    let (first, second) = (path.next().unwrap_or_default(), path.next().unwrap_or_default());
+    match url.host_str()? {
+        "youtu.be" => id(first).map(Pasted::Video),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => match first {
+            "watch" => of("v").map(Pasted::Video),
+            "shorts" | "live" | "embed" => id(second).map(Pasted::Video),
+            "playlist" => of("list").map(|l| Pasted::Page(format!("VL{l}"))),
+            "browse" => id(second).map(Pasted::Page),
+            "channel" => id(second).filter(|c| c.starts_with("UC")).map(Pasted::Page),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Track {
     pub title: String,
@@ -109,6 +143,31 @@ mod tests {
         );
         for bad in ["", "hello", "https://open.spotify.com/track/1", "https://evil.com/?list=x"] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn reads_pasted_youtube_links() {
+        let video = |id: &str| Some(Pasted::Video(id.into()));
+        for link in [
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVM1&si=x",
+            " youtu.be/dQw4w9WgXcQ?t=3 ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(pasted(link), video("dQw4w9WgXcQ"), "{link}");
+        }
+        assert_eq!(pasted("https://youtube.com/playlist?list=PL_a-1"), Some(Pasted::Page("VLPL_a-1".into())));
+        assert_eq!(pasted("music.youtube.com/browse/MPREb_1"), Some(Pasted::Page("MPREb_1".into())));
+        for words in [
+            "",
+            "joji",
+            "watch?v=abc",
+            "https://evil.com/watch?v=abc",
+            "youtube.com.evil.com/watch?v=abc",
+            "https://youtu.be/a%2Fb",
+            "كاظم الساهر",
+        ] {
+            assert_eq!(pasted(words), None, "{words}");
         }
     }
 

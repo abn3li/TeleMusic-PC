@@ -5,6 +5,7 @@
 Most of what the first beta was missing from TeleMusic for Android.
 
 ### New
+- **YouTube links**: paste one into Search to play the song or open the playlist, album or artist
 - **DNS** at an address of your own, encrypted or plain
 - **Windows Font** in place of the app's own letters
 

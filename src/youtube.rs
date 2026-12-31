@@ -451,6 +451,12 @@ pub async fn discover(http: &reqwest::Client) -> Result<Vec<Shelf>> {
     Ok(out)
 }
 
+/// One song by its id.
+pub async fn song(http: &reqwest::Client, video: &str) -> Result<NewSong> {
+    // Its own radio opens with it.
+    radio(http, video).await?.into_iter().find(|s| s.key == video).context("this song isn't on YouTube Music")
+}
+
 /// Songs that go well after this one.
 pub async fn radio(http: &reqwest::Client, video: &str) -> Result<Vec<NewSong>> {
     let r = post(http, "next", json!({"videoId": video, "playlistId": format!("RDAMVM{video}"), "isAudioOnly": true}))

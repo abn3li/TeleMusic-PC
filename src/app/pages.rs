@@ -6,6 +6,7 @@ use super::{Core, View, with};
 use crate::{
     App, Playlist, Shelf, SongRow, art,
     db::{self, Filter, NewSong, Song, Sort, Source},
+    import,
     youtube::{self, Kind},
 };
 
@@ -301,6 +302,27 @@ impl Core {
             .unzip()
     }
 
+    /// Opens what a YouTube link pasted into the search stands for.
+    fn open_pasted(&mut self, link: import::Pasted) {
+        self.app().set_query("".into());
+        if self.offline {
+            return self.toast("Offline Mode is on");
+        }
+        let video = match link {
+            import::Pasted::Page(id) => return self.open(View::Page { id, params: String::new() }),
+            import::Pasted::Video(id) => id,
+        };
+        self.toast("Opening the link...");
+        let http = self.http.clone();
+        self.spawn(async move { youtube::song(&http, &video).await }, |c, r| match r {
+            Ok(song) => {
+                let ids: Vec<i64> = c.keep_streams(&[song]).iter().map(|s| s.id).collect();
+                c.play_list(ids, 0)
+            }
+            Err(_) => c.toast("Couldn't open this link"),
+        });
+    }
+
     /// Searches for the typed words, in the library or on YouTube Music.
     pub fn run_search(&mut self) {
         self.visit += 1;
@@ -479,6 +501,9 @@ pub fn connect(app: &App) {
     });
     on!(app.on_open_playlist, |c, id| c.open(View::Playlist(id as i64)));
     on!(app.on_search, |c, q| {
+        if let Some(link) = import::pasted(&q) {
+            return c.open_pasted(link);
+        }
         c.query = q.into();
         if !c.query.trim().is_empty() {
             c.note_search(&c.query, true);
