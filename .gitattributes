@@ -1,0 +1,8 @@
+* text=auto eol=lf
+licenses/** -text
+LICENSE -text
+COPYING -text
+*.dll binary
+*.ico binary
+*.png binary
+*.ttf binary

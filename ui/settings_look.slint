@@ -1,0 +1,318 @@
+// Settings: themes, the player's look and lyrics.
+import { App } from "state.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Bar, Field, Pill, Toggle } from "parts.slint";
+import { Group, Note, Page, Row } from "settings_parts.slint";
+import { ComboBox } from "std-widgets.slint";
+
+// A small window in a theme's colours.
+export component Preview inherits Rectangle {
+    in property <color> page;
+    in property <color> pan;
+    in property <color> accent;
+    in property <bool> on;
+    height: 112px; border-radius: Theme.s; background: Theme.deep(root.page) ? root.page : root.pan;
+    private property <color> card: Theme.deep(root.page) ? root.pan : root.page;
+    Rectangle { x: 10px; y: 10px; width: 14px; height: 14px; border-radius: 4px; background: root.accent; }
+    for i in 3: Rectangle {
+        x: 12px; y: 34px + i * 14px; width: 10px; height: 5px; border-radius: 2.5px;
+        background: root.card;
+    }
+    Rectangle {
+        x: 34px; y: 10px; width: (parent.width - 50px) * 0.5; height: 46px; border-radius: 8px;
+        background: root.card;
+    }
+    Rectangle {
+        x: 40px + (parent.width - 50px) * 0.5; y: 10px; width: (parent.width - 50px) * 0.5;
+        height: 46px; border-radius: 8px; background: root.accent;
+    }
+    Rectangle {
+        x: 48px; y: parent.height - 24px; width: parent.width - 62px; height: 14px;
+        border-radius: 5px; background: root.card;
+        Rectangle { x: 0; width: 35%; border-radius: 5px; background: root.accent; }
+    }
+    Rectangle {
+        border-radius: Theme.s; border-width: root.on ? 2.5px : 1px;
+        border-color: root.on ? Theme.act : Theme.hairline;
+    }
+}
+
+export component Slide inherits Rectangle {
+    in property <string> label;
+    in-out property <float> value;
+    height: 26px;
+    accessible-role: slider; accessible-label: root.label; accessible-value: round(root.value * 100);
+    Rectangle { height: 12px; border-radius: 6px; clip: true; @children }
+    Rectangle {
+        x: (root.width - 18px) * root.value; width: 18px; height: 18px; border-radius: 9px;
+        background: white; drop-shadow-blur: 5px; drop-shadow-color: #00000080;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.value = clamp((self.mouse-x - 9px) / (root.width - 18px), 0, 1);
+            }
+        }
+        moved => { root.value = clamp((self.mouse-x - 9px) / (root.width - 18px), 0, 1); }
+    }
+}
+
+export component Picker inherits VerticalLayout {
+    in property <string> title;
+    in-out property <float> hue;
+    in-out property <float> depth;
+    in-out property <float> bright;
+    out property <color> picked: hsv(root.hue * 359, root.depth, root.bright);
+    spacing: 4px; horizontal-stretch: 1; preferred-width: 0;
+    HorizontalLayout {
+        spacing: 10px; padding-bottom: 4px;
+        Rectangle {
+            width: 28px; height: 28px; border-radius: min(8px, Theme.r); background: root.picked;
+            border-width: 1px; border-color: Theme.hairline;
+        }
+        Text { text: root.title; font-size: 14px; font-weight: 600; color: Theme.ink; vertical-alignment: center; }
+    }
+    Slide {
+        label: root.title + " colour"; value <=> root.hue;
+        Rectangle {
+            background: @linear-gradient(90deg, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+        }
+    }
+    Slide {
+        label: root.title + " strength"; value <=> root.depth;
+        Rectangle {
+            background: @linear-gradient(90deg, hsv(root.hue * 359, 0, root.bright), hsv(root.hue * 359, 1, root.bright));
+        }
+    }
+    Slide {
+        label: root.title + " brightness"; value <=> root.bright;
+        Rectangle { background: @linear-gradient(90deg, #000, hsv(root.hue * 359, root.depth, 1)); }
+    }
+}
+
+export component ThemesPage inherits Page {
+    cap: 1100px;
+    HorizontalLayout {
+        spacing: 10px; alignment: start;
+        for c[i] in App.accents: Rectangle {
+            width: 38px; height: 38px; border-radius: 19px;
+            border-width: i == App.accent-at ? 3px : 0px; border-color: Theme.ink;
+            accessible-role: button; accessible-label: "Accent " + (i + 1);
+            accessible-action-default => { App.set-accent(i); }
+            Rectangle { width: 28px; height: 28px; border-radius: 14px; background: c; }
+            TouchArea { mouse-cursor: pointer; clicked => { App.set-accent(i); } }
+        }
+    }
+    grid := Rectangle {
+        private property <int> across: max(2, floor(self.width / 200px));
+        private property <length> step: (self.width + 14px) / self.across;
+        height: ceil(App.themes.length / self.across) * 152px;
+        for t[i] in App.themes: Rectangle {
+            x: mod(i, grid.across) * grid.step; y: floor(i / grid.across) * 152px;
+            width: grid.step - 14px; height: 144px;
+            accessible-role: button; accessible-label: t.name; accessible-action-default => { App.set-theme(t.id); }
+            VerticalLayout {
+                spacing: 8px;
+                Preview { page: t.page; pan: t.pan; accent: t.accent; on: App.theme == t.id; }
+                Text {
+                    text: t.name; overflow: elide; font-size: 13px;
+                    font-weight: App.theme == t.id ? 700 : 500; color: Theme.ink;
+                }
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { App.set-theme(t.id); } }
+        }
+    }
+    VerticalLayout {
+        // Only the open theme has a row, and only when it was added here.
+        for t in App.themes: mine := HorizontalLayout {
+            property <bool> shown: t.own && App.theme == t.id;
+            property <bool> copied;
+            height: self.shown ? 42px : 0px; visible: self.shown;
+            spacing: 8px;
+            if t.code != "": Field { text: t.code; horizontal-stretch: 1; }
+            if t.code == "": Rectangle { }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                if t.code != "": Pill {
+                    text: mine.copied ? "Copied" : "Copy Code";
+                    clicked => { copier.text = t.code; copier.select-all(); copier.copy(); mine.copied = true; }
+                }
+            }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Pill { text: "Remove Theme"; d: Icons.trash; clicked => { App.theme-remove(t.id); } }
+            }
+        }
+    }
+    copier := TextInput { height: 0px; visible: false; }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.moon; hue: 7; text: "Follow Windows";
+            note: "Switches between a light and a dark theme when Windows does";
+            Toggle { label: "Follow Windows"; on: App.follow-windows; toggled(v) => { App.set-follow-windows(v); } }
+        }
+        Row {
+            d: Icons.album; hue: 3; text: "Corners"; last: true;
+            value: Theme.corner == 0 ? "Square" : Theme.corner;
+            Bar {
+                width: 170px; label: "Corners"; value: Theme.corner / 26; live: true;
+                moved(v) => { App.set-corner(round(v * 26)); }
+            }
+        }
+    }
+    Group {
+        title: "Make your own";
+        Note {
+            text: "Pick a background and an accent. The other colours are worked out so that text stays easy to read.";
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            back := Picker { title: "Background"; hue: 0.73; depth: 0.66; bright: 0.19; }
+            front := Picker { title: "Accent"; hue: 0.096; depth: 0.72; bright: 1; }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Preview {
+                width: 170px; page: back.picked;
+                pan: back.picked.mix(white, back.bright > 0.5 ? 0.4 : 0.93); accent: front.picked;
+            }
+            VerticalLayout {
+                alignment: center; spacing: 10px; horizontal-stretch: 1;
+                name := Field { placeholder: "Name"; }
+                HorizontalLayout {
+                    alignment: start;
+                    Pill {
+                        text: "Save Theme"; on: true;
+                        clicked => { App.theme-make(name.text, back.picked, front.picked); name.text = ""; }
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        title: "Add a theme";
+        Note {
+            text: "Paste a friend's code, or open a Base16 file. There are hundreds of those, free, at tinted-theming.";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            code := Field { placeholder: "TM1-..."; horizontal-stretch: 1; accepted(t) => { App.theme-add(t); } }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Pill {
+                    text: "Add"; on: true; enabled: code.text != "";
+                    clicked => { App.theme-add(code.text); code.text = ""; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            Pill { text: "Open a File..."; d: Icons.folder; clicked => { App.theme-file(); } }
+            Pill {
+                text: "Find Themes"; d: Icons.link;
+                clicked => { App.open-link("https://tinted-theming.github.io/tinted-gallery/"); }
+            }
+        }
+        if App.theme-text != "": Note { text: App.theme-text; color: Theme.act; }
+    }
+}
+
+export component PlayerPage inherits Page {
+    Group {
+        title: "Player style";
+        HorizontalLayout {
+            spacing: 18px; alignment: start;
+            for v in [false, true]: VerticalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 210px; height: 136px; border-radius: 16px; clip: true;
+                    background: @linear-gradient(160deg, #6B2B52, #1E1230);
+                    if !v: Rectangle {
+                        x: 18px; y: 18px; width: 72px; height: 72px; border-radius: 9px;
+                        background: @linear-gradient(135deg, #FF6A8B 50%, #4A2A6B 50%);
+                    }
+                    if v: Rectangle {
+                        x: 14px; y: 14px; width: 82px; height: 82px; border-radius: 41px; background: #0B0B0C;
+                        Rectangle { width: 34px; height: 34px; border-radius: 17px; background: #FF6A8B; }
+                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #0B0B0C; }
+                    }
+                    for i in 3: Rectangle {
+                        x: 116px; y: 26px + i * 20px; width: [74px, 60px, 68px][i]; height: 7px;
+                        border-radius: 4px; background: i == 0 ? #FFFFFFE0 : #FFFFFF59;
+                    }
+                    Rectangle {
+                        x: 18px; y: 110px; width: 174px; height: 5px; border-radius: 3px;
+                        background: #FFFFFF40;
+                        Rectangle { x: 0; width: 45%; border-radius: 3px; background: white; }
+                    }
+                    Rectangle {
+                        border-radius: 16px; border-width: App.vinyl == v ? 2.5px : 0px;
+                        border-color: Theme.accent;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { App.set-vinyl(v); } }
+                }
+                Text {
+                    text: v ? "Vinyl" : "Classic"; horizontal-alignment: center; font-size: 13px;
+                    font-weight: App.vinyl == v ? 700 : 400; color: Theme.ink;
+                }
+            }
+        }
+    }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.album; hue: 4; text: "Moving Covers";
+            note: "Songs with a moving cover play it over the still one. Apple is asked about the song by name, without an account. Clips take a few megabytes each.";
+            Toggle { label: "Moving covers"; on: App.moving; toggled(v) => { App.set-moving(v); } }
+        }
+        Row {
+            d: Icons.palette; hue: 6; text: "Moving Background";
+            note: "The cover's colours drift slowly behind the player";
+            Toggle { label: "Moving background"; on: App.moving-back; toggled(v) => { App.set-moving-back(v); } }
+        }
+        Row {
+            d: Icons.wave; hue: 1; text: "Autoplay";
+            note: "When a YouTube song is the last one, similar songs follow"; last: true;
+            Toggle { label: "Autoplay"; on: App.autoplay; toggled(v) => { App.set-autoplay(v); } }
+        }
+    }
+}
+
+export component LyricsPage inherits Page {
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.lyrics; hue: 3; text: "Word by Word";
+            note: "Lights each word as it's sung, where that's known";
+            Toggle { label: "Word by word"; on: App.by-word; toggled(v) => { App.set-by-word(v); } }
+        }
+        if App.by-word: Row {
+            d: Icons.wave; hue: 5; text: "Word Motion";
+            note: "Each word rises a little as it's sung";
+            Toggle { label: "Word motion"; on: App.word-motion; toggled(v) => { App.set-word-motion(v); } }
+        }
+        Row {
+            d: Icons.sliders; hue: 1; text: "Fade Other Lines";
+            note: "The further a line is from the one being sung, the fainter it gets";
+            Toggle { label: "Fade other lines"; on: App.fade-lines; toggled(v) => { App.set-fade-lines(v); } }
+        }
+        Row {
+            d: Icons.translate; hue: 7; text: "Show Translation";
+            note: "Under each line, by Google Translate";
+            Toggle { label: "Show translation"; on: App.translating; toggled(v) => { App.set-translating(v); } }
+        }
+        Row {
+            d: Icons.lyrics; hue: 3; text: "Translate Into"; last: true;
+            ComboBox {
+                width: 160px; model: App.languages; current-value: App.language;
+                selected(v) => { App.set-language(v); }
+            }
+        }
+    }
+    Note {
+        text: "Lyrics come from lrc.red, BetterLyrics, LyricsPlus, LRCLIB, KuGou, YouTube Music and lyrics.ovh, then your addons. They're told the song's name, artist and length. If they're early or late, move them with − and + beside the lyrics. Each song keeps its own timing.";
+    }
+}

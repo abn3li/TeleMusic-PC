@@ -1,0 +1,480 @@
+// Settings: Telegram, YouTube Music, Spotify, importing and addons.
+import { AddonRow, App } from "state.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Field, Icon, Pill, Toggle } from "parts.slint";
+import { Group, GroupTitle, Note, Page, Row } from "settings_parts.slint";
+import { ComboBox, ListView } from "std-widgets.slint";
+
+export component TelegramPage inherits Page {
+    Group {
+        title: App.tg-state == "ready" ? "Your chats" : "Sign in";
+        if App.tg-state == "setup": VerticalLayout {
+            spacing: 12px;
+            Note {
+                text: "Get your own free api_id and api_hash from my.telegram.org, under API development tools, then enter them here. They stay on this PC.";
+            }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Open my.telegram.org"; d: Icons.link;
+                    clicked => { App.open-link("https://my.telegram.org/apps"); }
+                }
+            }
+            id := Field { placeholder: "api_id"; input-type: number; }
+            hash := Field {
+                placeholder: "api_hash"; input-type: password;
+                accepted => { App.tg-setup(id.text, hash.text); }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Continue"; on: true; enabled: id.text != "" && hash.text != "";
+                    clicked => { App.tg-setup(id.text, hash.text); }
+                }
+            }
+        }
+        if App.tg-state == "connecting": Note { text: "Connecting to Telegram..."; }
+        if App.tg-state == "phone": VerticalLayout {
+            spacing: 12px;
+            phone := Field {
+                placeholder: "Phone number with country code, like +964...";
+                accepted(t) => { App.tg-phone(t); }
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 8px;
+                Pill {
+                    text: "Send Code"; on: true; enabled: phone.text != "" && !App.tg-busy;
+                    clicked => { App.tg-phone(phone.text); }
+                }
+                Pill { text: "Use a QR Code"; enabled: !App.tg-busy; clicked => { App.tg-qr-start(); } }
+                Pill { text: "Change api_id"; clicked => { App.tg-restart(); } }
+            }
+        }
+        if App.tg-state == "qr": VerticalLayout {
+            spacing: 12px;
+            Note { text: "On your phone open Telegram, then Settings, Devices, Link Desktop Device, and scan this."; }
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 236px; height: 236px; border-radius: 18px; background: white;
+                    Image { width: 208px; height: 208px; source: App.tg-qr; image-rendering: pixelated; }
+                }
+            }
+            HorizontalLayout { alignment: start; Pill { text: "Use a Phone Number"; clicked => { App.tg-retry(); } } }
+        }
+        if App.tg-state == "code": VerticalLayout {
+            spacing: 12px;
+            Note { text: "Telegram sent you a code, usually as a message inside Telegram on your phone."; }
+            code := Field { placeholder: "Code"; input-type: number; accepted(t) => { App.tg-code(t); } }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Sign In"; on: true; enabled: code.text != "" && !App.tg-busy;
+                    clicked => { App.tg-code(code.text); }
+                }
+            }
+        }
+        if App.tg-state == "password": VerticalLayout {
+            spacing: 12px;
+            Note {
+                text: "Your account has two-step verification." + (App.tg-hint == "" ? "" : " Hint: " + App.tg-hint);
+            }
+            pass := Field { placeholder: "Password"; input-type: password; accepted(t) => { App.tg-password(t); } }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Sign In"; on: true; enabled: pass.text != "" && !App.tg-busy;
+                    clicked => { App.tg-password(pass.text); }
+                }
+            }
+        }
+        if App.tg-state == "ready": VerticalLayout {
+            spacing: 10px;
+            Note {
+                text: App.sync-text == "" ? "Signed in. Pick a chat to add its songs to your library."
+                    : App.sync-text;
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 8px;
+                Pill {
+                    text: App.chats.length == 0 ? "Show My Chats" : "Refresh Chats";
+                    on: App.chats.length == 0; enabled: !App.tg-busy;
+                    clicked => { App.load-chats(); }
+                }
+                Pill { text: "Sign Out"; enabled: !App.tg-busy; clicked => { App.tg-sign-out(); } }
+            }
+            if App.chats.length > 0: ListView {
+                height: min(8, App.chats.length) * 56px;
+                for c in App.chats: Rectangle {
+                    height: 56px;
+                    HorizontalLayout {
+                        padding-right: 14px; spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 38px; height: 38px; border-radius: 19px;
+                                background: Theme.hues[7].with-alpha(0.18);
+                                Icon {
+                                    d: c.kind == "Saved" ? Icons.star : c.kind == "Chat" ? Icons.person : Icons.send;
+                                    tint: Theme.hues[7]; size: 18px;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                            Text { text: c.title; overflow: elide; font-size: 14px; color: Theme.ink; }
+                            Text { text: c.kind; font-size: 12px; color: Theme.second; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Pill { text: "Choose Songs"; clicked => { App.pick-from-chat(c); } }
+                                Pill { text: "Add All"; enabled: !App.tg-busy; clicked => { App.sync-chat(c); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if App.tg-error != "": Text { text: App.tg-error; color: Theme.act; font-size: 13px; wrap: word-wrap; }
+    }
+    Group {
+        title: "Connection";
+        Note {
+            text: "If your network blocks Telegram, use a VPN or a proxy: SOCKS5, or an MTProto link like tg://proxy?server=...";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            proxy := Field {
+                placeholder: "host:port or tg://proxy link"; text: App.tg-proxy;
+                horizontal-stretch: 1;
+                accepted(t) => { App.set-proxy(t); }
+            }
+            VerticalLayout { alignment: center; Pill { text: "Save"; clicked => { App.set-proxy(proxy.text); } } }
+            if App.tg-state == "phone" || App.tg-state == "ready": VerticalLayout {
+                alignment: center;
+                Pill { text: "Reconnect"; clicked => { App.tg-retry(); } }
+            }
+        }
+    }
+}
+
+export component YouTubePage inherits Page {
+    private property <bool> by-hand;
+    Group {
+        if App.yt-state == "in": HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout { alignment: center; Rectangle {
+                width: 48px; height: 48px; border-radius: 24px; clip: true;
+                background: Theme.hues[1].with-alpha(0.18);
+                Icon { d: Icons.person; tint: Theme.hues[1]; }
+                if App.yt-photo != "": Image {
+                    width: 100%; height: 100%; image-fit: cover;
+                    source: App.art(App.yt-photo, 96, App.art-version);
+                }
+            } }
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                Text { text: App.yt-name; overflow: elide; font-size: 16px; font-weight: 600; color: Theme.ink; }
+                Text { text: "Signed in to YouTube Music"; overflow: elide; font-size: 13px; color: Theme.second; }
+            }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Pill { text: "Sign Out"; clicked => { App.yt-sign-out(); } }
+            }
+        }
+        if App.yt-state != "in": VerticalLayout {
+            spacing: 12px;
+            Text { text: "Sign in"; font-size: 16px; font-weight: 700; color: Theme.ink; }
+            Note {
+                text: "Home follows your taste, your YouTube playlists and liked songs appear in Library, and songs that ask for an account play. Everything else works without one.";
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 8px;
+                Pill {
+                    text: App.yt-state == "waiting" ? "Waiting for the sign-in window..."
+                        : App.yt-busy ? "Checking..."
+                        : "Sign In with Google";
+                    on: true; enabled: App.yt-state == "out" && !App.yt-busy;
+                    clicked => { App.yt-sign-in(); }
+                }
+                if App.yt-state == "waiting": Pill { text: "Cancel"; clicked => { App.yt-cancel(); } }
+            }
+            Note {
+                text: "Google's own page opens in a window. TeleMusic doesn't see your password. It keeps the session on this PC, locked with your Windows account.";
+            }
+        }
+        if App.yt-error != "": Text { text: App.yt-error; color: Theme.act; font-size: 13px; wrap: word-wrap; }
+    }
+    if App.yt-state == "in": Group {
+        pad: 4px;
+        Row {
+            d: Icons.star; hue: 3; text: "Like on YouTube Too";
+            note: "Liking a YouTube song here, or taking the like back, does the same on your account";
+            Toggle { label: "Like on YouTube too"; on: App.yt-likes; toggled(v) => { App.set-yt-likes(v); } }
+        }
+        if App.yt-likes: Row {
+            d: Icons.send; hue: 7; text: "Telegram Songs Too";
+            note: "They're looked for on YouTube Music. You're asked when it isn't certain.";
+            Toggle {
+                label: "Telegram songs too"; on: App.yt-likes-telegram;
+                toggled(v) => { App.set-yt-likes-telegram(v); }
+            }
+        }
+        Row {
+            d: Icons.clock; hue: 5; text: "Add to YouTube History";
+            note: "YouTube songs heard for 30 seconds count there, and shape your Home"; last: true;
+            Toggle { label: "Add to YouTube history"; on: App.yt-history; toggled(v) => { App.set-yt-history(v); } }
+        }
+    }
+    if App.yt-state == "out": Group {
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Google Refuses the Window?"; clicked => { root.by-hand = !root.by-hand; } }
+        }
+        if root.by-hand: VerticalLayout {
+            spacing: 12px;
+            Note {
+                text: "Sign in at music.youtube.com in your browser. Press F12, open Network, click a request to music.youtube.com and copy its Cookie header here. It opens your account to whoever has it, so don't paste it anywhere else.";
+            }
+            cookies := Field { placeholder: "Cookie header"; input-type: password; }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Sign In"; enabled: cookies.text != "" && !App.yt-busy;
+                    clicked => { App.yt-paste(cookies.text); cookies.text = ""; }
+                }
+            }
+        }
+    }
+}
+
+export component ImportPage inherits Page {
+    Group {
+        title: "Playlist link";
+        Note {
+            text: "Paste the link of a public Spotify playlist or album, or a YouTube playlist. Spotify's songs are found on YouTube Music and saved as a playlist here.";
+        }
+        link := Field {
+            placeholder: "https://open.spotify.com/playlist/..."; d: Icons.link;
+            accepted(t) => { App.import-link(t); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Pill {
+                text: App.import-busy ? "Importing..." : "Import"; on: true;
+                enabled: link.text != "" && !App.import-busy;
+                clicked => { App.import-link(link.text); }
+            }
+        }
+        if App.import-text != "": Note { text: App.import-text; }
+    }
+}
+
+export component SpotifyPage inherits Page {
+    if App.sp-state == "in": Group {
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 48px; height: 48px; border-radius: 24px;
+                    background: Theme.hues[2].with-alpha(0.18);
+                    Icon { d: Icons.person; tint: Theme.hues[2]; }
+                }
+            }
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                Text { text: App.sp-name; overflow: elide; font-size: 16px; font-weight: 600; color: Theme.ink; }
+                Text { text: "Signed in to Spotify"; overflow: elide; font-size: 13px; color: Theme.second; }
+            }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Pill { text: "Sign Out"; clicked => { App.sp-sign-out(); } }
+            }
+        }
+        if App.sp-error != "": Text { text: App.sp-error; color: Theme.act; font-size: 13px; wrap: word-wrap; }
+    }
+    if App.sp-state != "in": Group {
+        title: "Sign in";
+        Note {
+            text: "Brings your liked songs and private playlists. Spotify lets an app read them only through an app of your own there, made once:";
+        }
+        Note {
+            text: "1. Open developer.spotify.com, sign in and choose Create app. Any name will do.\n2. Under Redirect URIs, add the address below. Under APIs, tick Web API, and save.\n3. Copy its Client ID here.";
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            Pill {
+                text: "Open Spotify's Page"; d: Icons.link;
+                clicked => { App.open-link("https://developer.spotify.com/dashboard"); }
+            }
+            Pill { text: "Copy " + App.sp-redirect; clicked => { App.sp-copy(); } }
+        }
+        id := Field {
+            placeholder: "Client ID";
+            init => { self.text = App.sp-client; }
+            accepted(t) => { App.sp-sign-in(t); }
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            Pill {
+                text: App.sp-state == "waiting" ? "Waiting for your browser..." : "Sign In with Spotify";
+                on: true; enabled: id.text != "" && App.sp-state == "out";
+                clicked => { App.sp-sign-in(id.text); }
+            }
+            if App.sp-state == "waiting": Pill { text: "Cancel"; clicked => { App.sp-cancel(); } }
+        }
+        if App.sp-error != "": Text { text: App.sp-error; color: Theme.act; font-size: 13px; wrap: word-wrap; }
+        Note {
+            text: "The sign-in opens in your browser, and Spotify may ask for Premium. TeleMusic can only read. Public playlists need none of this: use Import.";
+        }
+    }
+    if App.sp-state == "in": Group {
+        title: "Your playlists";
+        if App.import-text != "": Note { text: App.import-text; }
+        if App.sp-playlists.length == 0: Note { text: App.sp-busy ? "Asking Spotify..." : "None yet."; }
+        for p[i] in App.sp-playlists: HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                Text { text: p.name; overflow: elide; font-size: 14px; font-weight: 600; color: Theme.ink; }
+                Text { text: p.count; font-size: 12px; color: Theme.second; }
+            }
+            VerticalLayout {
+                alignment: center; horizontal-stretch: 0;
+                Pill { text: "Import"; enabled: !App.import-busy; clicked => { App.sp-import(i); } }
+            }
+        }
+        Note { text: "Each song is found on YouTube Music and saved in a playlist here."; }
+    }
+}
+
+export component AddonCard inherits Group {
+    in property <AddonRow> addon;
+    private property <bool> open: App.addon-open == root.addon.id;
+    private property <bool> leaving;
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px; height: 40px; border-radius: min(11px, Theme.r);
+                background: Theme.hues[0].with-alpha(0.18);
+                Icon { d: Icons.puzzle; tint: Theme.hues[0]; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+            Text { text: root.addon.name; overflow: elide; font-size: 15px; font-weight: 600; color: Theme.ink; }
+            Text {
+                text: "Version " + root.addon.version + " · " + root.addon.host; overflow: elide;
+                font-size: 12px; color: Theme.second;
+            }
+        }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Toggle { label: root.addon.name; on: root.addon.on; toggled(v) => { App.addon-on(root.addon.id, v); } }
+        }
+    }
+    Note { text: "Gives: " + root.addon.gives; }
+    if root.addon.note != "": Note { text: "It says: " + root.addon.note; }
+    HorizontalLayout {
+        alignment: start; spacing: 8px;
+        if root.addon.fields.length > 0: Pill {
+            text: "Settings"; d: Icons.sliders; on: root.open;
+            clicked => { App.addon-open = root.open ? "" : root.addon.id; }
+        }
+        Pill { text: "Update"; clicked => { App.addon-refresh(root.addon.id); } }
+        Pill { text: root.leaving ? "Remove for Good?" : "Remove"; clicked => { if (root.leaving) { App.addon-remove(root.addon.id); } else { root.leaving = true; } } }
+        if root.leaving: Pill { text: "Keep"; clicked => { root.leaving = false; } }
+    }
+    if root.open: VerticalLayout {
+        spacing: 14px; padding-top: 6px;
+        for f in root.addon.fields: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: f.label; vertical-alignment: center; font-size: 14px; font-weight: 500;
+                    color: Theme.ink; overflow: elide; horizontal-stretch: 1; min-width: 0;
+                    preferred-width: 0;
+                }
+                if f.kind == "toggle": Toggle {
+                    label: f.label; on: f.value == "true";
+                    toggled(v) => { App.addon-set(root.addon.id, f.key, v ? "true" : "false"); }
+                }
+                if f.kind == "select": ComboBox {
+                    width: 220px; model: f.options; current-value: f.value;
+                    selected(v) => { App.addon-set(root.addon.id, f.key, v); }
+                }
+            }
+            if f.kind != "toggle" && f.kind != "select": HorizontalLayout {
+                spacing: 8px;
+                box := Field {
+                    horizontal-stretch: 1; placeholder: f.hint; text: f.value;
+                    input-type: f.kind == "password" ? InputType.password
+                        : f.kind == "number" ? InputType.decimal
+                        : InputType.text;
+                    accepted(t) => { App.addon-set(root.addon.id, f.key, t); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill { text: "Save"; clicked => { App.addon-set(root.addon.id, f.key, box.text); } }
+                }
+            }
+            if f.help != "": Text { text: f.help; font-size: 12px; color: Theme.second; wrap: word-wrap; }
+        }
+    }
+}
+
+export component AddonsPage inherits Page {
+    Group {
+        title: "Add an addon";
+        Note {
+            text: "An addon is a server someone runs that this app can ask for better copies of songs, or for lyrics. Paste its link. The phone app's addon links work here too.";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            link := Field {
+                horizontal-stretch: 1; placeholder: "https://.../manifest.json"; d: Icons.link;
+                accepted(t) => { App.addon-find(t); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: App.addon-busy ? "Looking..." : "Add"; on: true;
+                    enabled: link.text != "" && !App.addon-busy;
+                    clicked => { App.addon-find(link.text); }
+                }
+            }
+        }
+        if App.addon-text != "": Text { text: App.addon-text; color: Theme.act; font-size: 13px; wrap: word-wrap; }
+    }
+    for a in App.addons: AddonCard { addon: a; }
+    GroupTitle { text: "BETTER QUALITY"; }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.play; hue: 2; text: "YouTube Songs";
+            note: "Play an addon's lossless copy when it has the same recording";
+            Toggle {
+                label: "Better YouTube songs"; on: App.better-youtube;
+                toggled(v) => { App.set-better(false, v); }
+            }
+        }
+        Row {
+            d: Icons.send; hue: 7; text: "Telegram Songs";
+            note: "The same for songs that aren't lossless already"; last: true;
+            Toggle {
+                label: "Better Telegram songs"; on: App.better-telegram;
+                toggled(v) => { App.set-better(true, v); }
+            }
+        }
+    }
+    Note {
+        text: "A song waits up to 6 seconds for its better copy, then the original plays and the copy is used next time. Addon links and keys are locked with your Windows account and never go into backups.";
+    }
+}

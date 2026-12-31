@@ -1,0 +1,62 @@
+[package]
+name = "telemusic"
+version = "0.1.0-beta.1"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "TeleMusic for PC: your Telegram music and YouTube Music in one library"
+authors = ["abn3li"]
+repository = "https://github.com/abn3li/TeleMusic-PC"
+publish = false
+
+[dependencies]
+anyhow = "1"
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+base64 = "0.23"
+directories = "6"
+grammers-client = "0.12"
+grammers-mtproto = "0.12"
+aes = "0.9"
+ctr = "0.10"
+hmac = "0.13"
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-mtsender = { version = "0.12", features = ["proxy"] }
+grammers-tl-types = "0.12"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.26"
+rand = "0.9"
+reqwest = { version = "0.13", features = ["form", "json", "query"] }
+rfd = "0.18"
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+roxmltree = "0.21"
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+sha1 = "0.11"
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "raw-window-handle-06"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "net", "io-util"] }
+unicode-normalization = "0.1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+qrcode = { version = "0.15.0", default-features = false }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+[profile.release]
+lto = "thin"
+strip = true
+# Without it the exe holds the name of whoever built it, in the path of every source file.
+trim-paths = "all"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+wry = { version = "0.58", default-features = false }
+souvlaki = "0.9"

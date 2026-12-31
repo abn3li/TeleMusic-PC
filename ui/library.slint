@@ -1,0 +1,431 @@
+// Lists of songs and albums: the library in its three views, search results, and an album's or playlist's own page.
+import { App, Card } from "state.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { CardItem, CardMenu, Cover, Icon, Field, FittedText, Heading, IconButton, Pill, Round, SongItem, Title } from "parts.slint";
+import { ListView } from "std-widgets.slint";
+
+// Every page but Home starts with one of these.
+export component Header inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    padding-left: 24px; padding-right: 40px; padding-top: 34px; spacing: 16px; height: 34px + 58px;
+    if App.can-go-back && !App.top: VerticalLayout {
+        alignment: center;
+        Round { d: Icons.back; label: "Back"; clicked => { App.back(); } }
+    }
+    VerticalLayout {
+        alignment: center; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+        Title { text: root.title; }
+        if root.note != "": Text { text: root.note; overflow: elide; font-size: 14px; color: Theme.second; }
+    }
+    @children
+}
+
+export component CardGrid inherits Flickable {
+    in property <[Card]> cards;
+    private property <int> columns: max(1, floor((self.width - 46px) / 184px));
+    private property <length> step: (self.width - 46px) / root.columns;
+    content-height: ceil(root.cards.length / root.columns) * 250px + App.foot;
+    for c[i] in root.cards: Rectangle {
+        x: 24px + mod(i, root.columns) * root.step; y: floor(i / root.columns) * 250px + 8px;
+        width: 166px; height: 226px;
+        if self.y + root.content-y > -250px && self.y + root.content-y < root.height + 20px: CardItem { card: c; }
+    }
+}
+
+export component CardList inherits ListView {
+    in property <[Card]> cards;
+    for c in root.cards: HorizontalLayout {
+        height: 66px; padding-left: 16px; padding-right: 32px; padding-bottom: 4px;
+        Rectangle {
+            border-radius: Theme.r; background: touch.has-hover || go.over ? Theme.card : transparent;
+            accessible-role: button; accessible-label: c.title; accessible-action-default => { App.open-card(c); }
+            CardMenu {
+                card: c;
+                touch := TouchArea { mouse-cursor: pointer; clicked => { App.open-card(c); } }
+            }
+            HorizontalLayout {
+                padding-left: 8px; padding-right: 12px; spacing: 14px;
+                VerticalLayout {
+                    alignment: center;
+                    Cover {
+                        width: 46px; height: 46px; art: c.art; icon: c.icon;
+                        border-radius: c.round ? 23px : Theme.s;
+                    }
+                }
+                Text {
+                    text: c.title; overflow: elide; font-size: 15px; font-weight: 600;
+                    color: Theme.ink; vertical-alignment: center; horizontal-stretch: 3;
+                    min-width: 0; preferred-width: 0;
+                }
+                Text {
+                    text: c.subtitle; overflow: elide; font-size: 13px; color: Theme.second;
+                    vertical-alignment: center; horizontal-stretch: 2; min-width: 0;
+                    preferred-width: 0;
+                }
+                if c.pinned: VerticalLayout {
+                    alignment: center;
+                    Icon { d: Icons.pin; size: 16px; tint: Theme.act; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    go := IconButton { d: Icons.play; size: 18px; label: "Play"; clicked => { App.play-card(c); } }
+                }
+            }
+        }
+    }
+}
+
+// Albums stood on end, one pulled out.
+export component ShelfView inherits Rectangle {
+    in property <[Card]> cards;
+    in-out property <int> at;
+    private property <string> kind: App.library-kind;
+    private property <int> pulled: min(root.at, root.cards.length - 1);
+    changed kind => { root.at = 3; row.content-x = 0; }
+    private property <length> tall: clamp(root.height - App.foot - 24px, 250px, clamp(root.width * 0.75, 250px, 860px));
+    private property <length> side: root.tall - 124px;
+    private property <length> open: root.side + 36px;
+    private property <length> play-size: root.side < 200px ? 42px : 52px;
+    private property <length> last: min(0px, root.width - (root.cards.length - 1) * 55px - root.open - 64px);
+    function slide(to: length) { row.content-x = clamp(to, root.last, 0px); }
+    // The wheel moves along the shelf.
+    TouchArea {
+        scroll-event(e) => {
+            root.slide(row.content-x + (abs(e.delta-y) > abs(e.delta-x) ? e.delta-y : e.delta-x) * 1.6);
+            return accept;
+        }
+    }
+    row := Flickable {
+        width: 100%; height: 100%;
+        content-width: max(self.width, self.width - root.last); content-height: self.height;
+        animate content-x { duration: 220ms; easing: ease-out; }
+        for c[i] in root.cards: spine := Rectangle {
+            private property <bool> out: root.pulled == i;
+            private property <color> shade: c.art == "" ? Theme.raised : App.shade(c.art, App.art-version);
+            private property <color> base: self.shade.alpha == 0 ? Theme.raised : self.shade;
+            private property <color> ink: Theme.deep(self.base) ? white : #17171b;
+            x: 24px + i * 55px + (i > root.pulled ? root.open - 48px : 0px);
+            y: self.out ? 8px : 26px;
+            width: self.out ? root.open : 48px; height: self.out ? root.tall : root.tall - 36px;
+            animate x, y, width, height { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+            if self.x + root.open + row.content-x > -200px && self.x + row.content-x < root.width + 200px: Rectangle {
+                width: 100%; height: 100%; clip: spine.out; // rounding a clip costs a picture of its own, so only the open one has it
+                border-radius: spine.out ? min(24px, Theme.big) : min(13px, Theme.r);
+                background: spine.out && !Theme.deep(spine.base) ? spine.base.mix(#ffffff, 0.8) : spine.base;
+                accessible-role: button; accessible-label: c.title; accessible-action-default => { App.open-card(c); }
+                CardMenu {
+                    card: c;
+                    over := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { if (root.pulled == i) { App.open-card(c); } else { root.at = i; } }
+                        scroll-event(e) => {
+                            root.slide(row.content-x + (abs(e.delta-y) > abs(e.delta-x) ? e.delta-y : e.delta-x) * 1.6);
+                            return accept;
+                        }
+                    }
+                }
+                if !spine.out: Rectangle {
+                    if over.has-hover: Rectangle { background: #FFFFFF1F; border-radius: min(13px, Theme.r); }
+                    // Lies along the spine, read from the top down.
+                    Text {
+                        width: root.tall - 36px - (c.pinned ? 98px : 72px); height: 24px; x: (48px - self.width) / 2;
+                        y: 16px + (self.width - self.height) / 2;
+                        transform-rotation: 90deg;
+                        text: c.title; overflow: elide; font-family: Theme.wide; font-size: 15px;
+                        font-weight: 700; color: spine.ink; vertical-alignment: center;
+                    }
+                    if c.pinned: Icon { y: parent.height - 68px; d: Icons.pin; size: 17px; tint: spine.ink; }
+                    Cover {
+                        x: 6px; y: parent.height - 42px; width: 36px; height: 36px; art: c.art;
+                        icon: c.icon; pixels: 72; border-radius: c.round ? 18px : min(8px, Theme.s);
+                    }
+                }
+                if spine.out: Rectangle {
+                    x: 0; y: 0; width: root.open; height: root.tall;
+                    Cover {
+                        x: 18px; y: 18px; width: root.side; height: root.side; art: c.art;
+                        icon: c.icon; pixels: 720;
+                        border-radius: c.round ? self.width / 2 : min(16px, Theme.r);
+                    }
+                    FittedText {
+                        x: 18px; y: root.side + 34px; width: root.side - root.play-size - 8px; height: 30px;
+                        text: c.title; largest: 22px; smallest: 14px; ink: spine.ink;
+                    }
+                    Text {
+                        x: 18px; y: root.side + 68px; width: root.side - root.play-size - 8px;
+                        text: c.pinned ? "Pinned · " + c.subtitle : c.subtitle; overflow: elide; font-size: 14px;
+                        color: spine.ink.with-alpha(0.78);
+                    }
+                    Round {
+                        x: root.open - 18px - self.size; y: root.side + 64px - self.size / 2;
+                        size: root.play-size; d: Icons.play; label: "Play"; base: spine.ink;
+                        over: spine.ink.with-alpha(0.85); tint: spine.base;
+                        clicked => { App.play-card(c); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Songs inherits Rectangle {
+    in property <length> inset: 16px;
+    in property <length> edge: 32px;
+    private property <bool> albums: root.width > 760px;
+    ListView {
+        height: root.height - (App.foot - 16px); y: 0;
+        for s[i] in App.songs: HorizontalLayout {
+            height: App.list-numbered ? 52px : 62px; padding-left: root.inset;
+            padding-right: root.edge; padding-bottom: App.list-numbered ? 0px : 2px;
+            SongItem {
+                song: s; show-album: root.albums && !App.list-numbered;
+                number: App.list-numbered ? i + 1 : 0;
+                known: App.list-numbered ? App.songs[0].artist : "";
+                play => { App.play-row(i); }
+            }
+        }
+    }
+}
+
+// An album, a playlist, an artist of the library: the cover on one side, the songs on the other.
+export component CoverPage inherits Rectangle {
+    private property <length> column: clamp(root.width * 0.36, 220px, max(400px, root.height * 0.45));
+    private property <length> side: min(root.column, max(120px, root.height - 92px - App.foot - 186px));
+    VerticalLayout {
+        x: 24px; y: 92px; width: root.column; alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: root.side; height: root.side;
+                border-radius: App.round-art ? root.side / 2 : Theme.big; background: Theme.card;
+                drop-shadow-blur: 24px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000059;
+                Cover {
+                    width: 100%; height: 100%; pixels: 720; art: App.list-art;
+                    icon: App.list-art == "" ? "playlist" : ""; border-radius: parent.border-radius;
+                }
+            }
+        }
+        Rectangle { height: 20px; }
+        if App.list-kind != "": Text { text: App.list-kind; font-size: 14px; font-weight: 600; color: Theme.second; }
+        FittedText { width: root.column; text: App.list-title; largest: 40px; smallest: 17px; ink: Theme.ink; }
+        if App.list-subtitle != "": Text {
+            text: App.list-subtitle; overflow: elide; font-size: 15px; color: Theme.second;
+        }
+        HorizontalLayout {
+            padding-top: 16px; spacing: 10px; alignment: start;
+            if App.songs.length > 0: Pill {
+                height: 44px; text: "Play"; d: Icons.play; on: true;
+                clicked => { App.play-all(false); }
+            }
+            if App.songs.length > 0: Round { d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
+            if App.songs.length > 0: Round {
+                d: Icons.download; label: "Download all";
+                clicked => { App.download-all(); }
+            }
+            more := ContextMenuArea {
+                width: App.yt-saving != "" || App.yt-own || App.list-playlist != 0 ? 44px : 0px; height: 44px;
+                Menu {
+                    if App.yt-saving != "": MenuItem { title: App.yt-saving; activated => { App.yt-save(); } }
+                    if App.yt-own: MenuItem { title: "Rename..."; activated => { App.dialog = "yt-rename"; } }
+                    if App.yt-own: MenuItem {
+                        title: "Delete from YouTube...";
+                        activated => { App.dialog = "yt-delete"; }
+                    }
+                    if App.list-playlist != 0: MenuItem {
+                        title: "Delete Playlist";
+                        activated => { App.delete-playlist(App.list-playlist); }
+                    }
+                }
+                if self.width > 0px: Round {
+                    d: Icons.more; label: "More";
+                    clicked => { more.show({ x: 0px, y: 48px }); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: root.column + 54px; y: 92px; width: root.width - self.x; height: root.height - self.y;
+        Heading { x: 16px; y: 0; height: 30px; text: "Songs"; }
+        Text {
+            x: parent.width - self.width - 40px; y: 0; height: 30px; text: App.list-length;
+            font-size: 14px; color: Theme.second; vertical-alignment: center;
+        }
+        Songs { y: 44px; width: 100%; height: parent.height - 44px; inset: 0px; edge: 24px; }
+    }
+}
+
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> on;
+    in property <bool> tight;
+    callback clicked();
+    width: row.preferred-width; height: 44px;
+    accessible-role: tab; accessible-label: root.text; accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        spacing: 7px;
+        Text {
+            text: root.text; font-family: Theme.wide; font-size: root.tight ? 16px : 20px;
+            font-weight: 700; color: root.on || touch.has-hover ? Theme.ink : Theme.second;
+            vertical-alignment: center;
+        }
+        Text { text: root.count; font-size: 13px; font-weight: 600; color: Theme.second; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component LibraryHead inherits VerticalLayout {
+    private property <bool> songs: App.nav == "songs";
+    private property <bool> tight: root.width < 1000px;
+    Header {
+        title: "Library";
+        if root.songs && App.songs.length > 0: VerticalLayout {
+            alignment: center;
+            Pill { height: 44px; text: "Play"; d: Icons.play; on: true; clicked => { App.play-all(false); } }
+        }
+        if root.songs && App.songs.length > 0: VerticalLayout {
+            alignment: center;
+            Round { d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
+        }
+        if !root.songs && App.library-kind == "Playlists": VerticalLayout {
+            alignment: center;
+            Pill {
+                height: 44px; text: "New playlist"; d: Icons.plus;
+                clicked => { App.dialog-song = 0; App.dialog = "playlist"; }
+            }
+        }
+    }
+    HorizontalLayout {
+        height: 70px; padding-top: 14px; padding-bottom: 12px; padding-left: 24px;
+        padding-right: 40px; spacing: root.tight ? 18px : 30px;
+        Tab {
+            text: "Songs"; count: App.count-songs; on: root.songs; tight: root.tight;
+            clicked => { App.set-library-kind("Songs"); }
+        }
+        Tab {
+            text: "Albums"; count: App.count-albums;
+            on: !root.songs && App.library-kind == "Albums"; tight: root.tight;
+            clicked => { App.set-library-kind("Albums"); }
+        }
+        Tab {
+            text: "Playlists"; count: App.count-playlists;
+            on: !root.songs && App.library-kind == "Playlists"; tight: root.tight;
+            clicked => { App.set-library-kind("Playlists"); }
+        }
+        Tab {
+            text: "Artists"; count: App.count-artists;
+            on: !root.songs && App.library-kind == "Artists"; tight: root.tight;
+            clicked => { App.set-library-kind("Artists"); }
+        }
+        Rectangle { min-width: 0; horizontal-stretch: 1; }
+        if root.songs && root.width > 860px: Field {
+            width: 200px; height: 44px; placeholder: "Filter"; d: Icons.search;
+            accepted(t) => { App.filter(t); }
+            changed text => { App.filter(self.text); }
+        }
+        if !root.tight: Pill { height: 44px; text: App.sort; d: Icons.sort; clicked => { App.next-sort(); } }
+        if root.tight: Round { d: Icons.sort; label: "Sort: " + App.sort; clicked => { App.next-sort(); } }
+        if !root.songs: Rectangle {
+            width: 144px; height: 44px; border-radius: Theme.pill; background: Theme.card;
+            for v[i] in [{ id: "shelf", d: Icons.library, n: "Shelf" }, { id: "grid", d: Icons.grid, n: "Grid" }, { id: "list", d: Icons.rows, n: "List" }]:
+                Round {
+                    x: i * 48px; width: 48px; d: v.d; label: v.n;
+                    base: App.library-view == v.id ? Theme.ink : transparent;
+                    over: App.library-view == v.id ? Theme.ink : Theme.raised;
+                    tint: App.library-view == v.id ? Theme.ground : Theme.ink;
+                    clicked => { App.set-library-view(v.id); }
+                }
+        }
+    }
+}
+
+// The search page before anything is typed.
+export component RecentSearches inherits ListView {
+    for words[i] in App.recent-searches: HorizontalLayout {
+        height: i == 0 ? 92px : 48px; padding-left: 24px; padding-right: 40px; alignment: start;
+        VerticalLayout {
+            width: min(560px, root.width - 64px);
+            if i == 0: HorizontalLayout {
+                height: 44px;
+                Heading { text: "Recent"; horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Pill { height: 34px; text: "Clear"; clicked => { App.forget-search(""); } }
+                }
+            }
+            Rectangle {
+                height: 48px; border-radius: Theme.s; background: touch.has-hover ? Theme.hover : transparent;
+                accessible-role: button; accessible-label: words;
+                accessible-action-default => { touch.clicked(); }
+                touch := TouchArea { mouse-cursor: pointer; clicked => { App.query = words; App.search(words); } }
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 4px; spacing: 14px;
+                    VerticalLayout { alignment: center; Icon { d: Icons.clock; size: 18px; tint: Theme.third; } }
+                    Text {
+                        text: words; overflow: elide; font-size: 15px; color: Theme.ink; vertical-alignment: center;
+                        horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            d: Icons.close; size: 15px; tint: Theme.second; label: "Forget this search";
+                            clicked => { App.forget-search(words); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What to do with the selected songs, over the bottom of the list.
+export component Selection inherits Rectangle {
+    height: 56px; width: row.preferred-width; border-radius: 28px; background: Theme.pop;
+    drop-shadow-blur: 30px; drop-shadow-color: #00000080; drop-shadow-offset-y: 6px;
+    border-width: 1px; border-color: Theme.hairline;
+    TouchArea { }
+    row := HorizontalLayout {
+        padding-left: 20px; padding-right: 12px; spacing: 6px;
+        Text {
+            text: App.selected-count + " selected"; font-size: 14px; font-weight: 600;
+            color: Theme.ink; vertical-alignment: center;
+        }
+        Rectangle { width: 8px; }
+        for a in [{ d: Icons.play, id: "play", n: "Play" }, { d: Icons.next, id: "next", n: "Play next" }, { d: Icons.star, id: "like", n: "Like" }, { d: Icons.download, id: "download", n: "Download" }]: VerticalLayout {
+            alignment: center; IconButton { d: a.d; size: 20px; label: a.n; clicked => { App.on-selected(a.id); } }
+        }
+        lists := ContextMenuArea {
+            width: 36px;
+            Menu {
+                MenuItem { title: "New Playlist..."; activated => { App.dialog-song = -1; App.dialog = "playlist"; } }
+                for p in App.playlists: MenuItem { title: p.name; activated => { App.add-to-playlist(p.id, -1); } }
+                if App.yt-state == "in": Menu {
+                    title: "On YouTube";
+                    MenuItem {
+                        title: "New Playlist...";
+                        activated => { App.dialog-song = -1; App.dialog = "yt-playlist"; }
+                    }
+                    for p in App.yt-playlists: MenuItem { title: p.name; activated => { App.yt-add(p.id, -1); } }
+                }
+            }
+            IconButton {
+                d: Icons.plus; size: 20px; label: "Add to playlist";
+                clicked => { lists.show({ x: 0px, y: 0px }); }
+            }
+        }
+        if App.picking: VerticalLayout {
+            alignment: center;
+            Pill { text: "Add to Library"; on: true; clicked => { App.on-selected("keep"); } }
+        }
+        if App.list-is-library: VerticalLayout {
+            alignment: center;
+            Pill { text: "Remove"; clicked => { App.on-selected("remove"); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton { d: Icons.close; size: 18px; label: "Clear selection"; clicked => { App.select-none(); } }
+        }
+    }
+}

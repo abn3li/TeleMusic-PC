@@ -1,0 +1,55 @@
+# A tag such as v0.1.0-beta.1 makes a draft release with the installer. A person publishes it.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: 1.101.0-x86_64-pc-windows-gnu
+  CARGO_TARGET_DIR: C:/t
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag and the app say the same version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml says $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item C:/t/release/telemusic.exe dist/TeleMusic.exe
+          & $iscc /Q installer\TeleMusic.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Checksum and what's new
+        shell: bash
+        run: |
+          (cd dist && sha256sum "TeleMusic-Setup-$VERSION.exe" > SHA256SUMS.txt)
+          # This version's part of the changelog. The app shows what's above the rule.
+          awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has nothing for $VERSION"; exit 1; }
+          printf '\n---\n\nSHA-256: `%s`\n' "$(cut -d' ' -f1 dist/SHA256SUMS.txt)" >> notes.md
+      - name: Draft the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$VERSION" in *-beta.*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft $pre --verify-tag \
+            --title "TeleMusic for PC $VERSION" --notes-file notes.md \
+            "dist/TeleMusic-Setup-$VERSION.exe" dist/SHA256SUMS.txt

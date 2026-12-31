@@ -1,0 +1,321 @@
+// The boxes that open over the page.
+import { App, SongRow } from "state.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Cover, Field, Icon, Pill } from "parts.slint";
+
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <length> wide: 400px;
+    background: #000000A8;
+    TouchArea { clicked => { App.dialog = ""; } scroll-event(e) => { accept } }
+    Rectangle {
+        width: min(root.wide, root.width - 40px);
+        height: min(inside.preferred-height, root.height - 40px); border-radius: Theme.r;
+        background: Theme.pop;
+        drop-shadow-blur: 50px; drop-shadow-color: #00000090;
+        TouchArea { }
+        inside := VerticalLayout {
+            padding: 24px; spacing: 16px;
+            Text { text: root.title; font-size: 19px; font-weight: 700; color: Theme.ink; }
+            @children
+        }
+    }
+}
+
+export component PlaylistDialog inherits Dialog {
+    in property <bool> youtube;
+    title: root.youtube ? "New YouTube Playlist" : "New Playlist";
+    function done() {
+        if (name.text != "") {
+            if (root.youtube) { App.yt-new-playlist(name.text, App.dialog-song); } else { App.new-playlist(name.text, App.dialog-song); }
+            App.dialog = "";
+        }
+    }
+    name := Field { placeholder: "Name"; init => { self.take-focus(); } accepted => { root.done(); } }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Create"; on: true; enabled: name.text != ""; clicked => { root.done(); } }
+    }
+}
+
+export component ShareDialog inherits Dialog {
+    title: "Share Lyrics"; wide: 380px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            height: max(200px, min(560px, root.height - 220px)); width: self.height * 1080 / 1920;
+            border-radius: 14px; clip: true; background: Theme.hover;
+            if App.share-picture.width == 0: Text { text: "Drawing..."; color: Theme.second; font-size: 14px; }
+            Image { width: 100%; height: 100%; source: App.share-picture; image-rendering: smooth; }
+        }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Close"; clicked => { App.dialog = ""; App.share-mode(false); } }
+        Pill { text: "Save..."; clicked => { App.share-save(); } }
+        Pill { text: "Copy"; on: true; clicked => { App.share-copy(); } }
+    }
+}
+
+export component RenameDialog inherits Dialog {
+    title: "Rename Playlist";
+    function done() { if (name.text != "") { App.yt-rename(name.text); App.dialog = ""; } }
+    name := Field {
+        placeholder: "Name";
+        init => { self.text = App.list-title; self.take-focus(); }
+        accepted => { root.done(); }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Rename"; on: true; enabled: name.text != ""; clicked => { root.done(); } }
+    }
+}
+
+export component YouTubeDeleteDialog inherits Dialog {
+    title: "Delete " + App.list-title + "?";
+    Text {
+        text: "It's deleted from your YouTube account, on all your devices. This can't be undone.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Delete"; on: true; clicked => { App.dialog = ""; App.yt-delete(); } }
+    }
+}
+
+export component InfoDialog inherits Dialog {
+    title: "Song Info"; wide: 520px;
+    for f in App.facts: HorizontalLayout {
+        spacing: 12px;
+        Text { text: f.name; width: 110px; font-size: 13px; color: Theme.second; }
+        Text {
+            text: f.value; font-size: 13px; color: Theme.ink; wrap: word-wrap;
+            horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+        }
+    }
+    HorizontalLayout { alignment: end; Pill { text: "Close"; on: true; clicked => { App.dialog = ""; } } }
+}
+
+component OneSong inherits HorizontalLayout {
+    in property <string> name;
+    in property <SongRow> song;
+    spacing: 14px;
+    Cover { width: 56px; height: 56px; art: root.song.art; }
+    VerticalLayout {
+        alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+        Text { text: root.name; font-size: 12px; font-weight: 600; color: Theme.third; }
+        Text { text: root.song.title; overflow: elide; font-size: 15px; font-weight: 700; color: Theme.ink; }
+        Text { text: root.song.artist; overflow: elide; font-size: 13px; color: Theme.second; }
+    }
+    Text { text: root.song.time; font-size: 13px; color: Theme.second; vertical-alignment: center; }
+}
+
+export component SameDialog inherits Dialog {
+    title: "Is this the same song?"; wide: 460px;
+    Text {
+        text: "You liked a Telegram song. If this is it on YouTube, it's liked there too.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    OneSong { name: "FROM TELEGRAM"; song: App.same-mine; }
+    OneSong { name: "ON YOUTUBE"; song: App.same-found; }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "No"; clicked => { App.same-answer(false); } }
+        Pill { text: "Yes, the Same"; on: true; clicked => { App.same-answer(true); } }
+    }
+}
+
+export component WelcomeDialog inherits Dialog {
+    title: "Welcome to TeleMusic"; wide: 480px;
+    function open(page: string) { App.dialog = ""; App.go(page); }
+    Text {
+        text: "YouTube Music works right away: search for a song and play it. To bring your own music, start with one of these.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: 4px;
+        for w in [
+            { id: "settings/telegram", d: Icons.send, h: 7, n: "Connect Telegram", s: "The songs in your chats, in one library" },
+            { id: "settings/youtube", d: Icons.play, h: 1, n: "Sign in to YouTube Music", s: "Your playlists, likes and a Home of your own" },
+            { id: "settings/backup", d: Icons.cloud, h: 5, n: "Restore a backup", s: "The phone app's backups work here" },
+            { id: "folder", d: Icons.folder, h: 3, n: "Add a folder of songs", s: "The files stay where they are" },
+        ]: Rectangle {
+            height: 60px; border-radius: Theme.s; background: touch.has-hover ? Theme.hover : transparent;
+            accessible-role: button; accessible-label: w.n; accessible-action-default => { touch.clicked(); }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { if (w.id == "folder") { App.dialog = ""; App.add-folder(); } else { root.open(w.id); } }
+            }
+            HorizontalLayout {
+                padding-left: 8px; padding-right: 8px; spacing: 14px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 40px; height: 40px; border-radius: min(11px, Theme.r);
+                        background: Theme.hues[w.h].with-alpha(0.18);
+                        Icon { d: w.d; tint: Theme.hues[w.h]; size: 21px; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                    Text { text: w.n; overflow: elide; font-size: 15px; font-weight: 600; color: Theme.ink; }
+                    Text { text: w.s; overflow: elide; font-size: 13px; color: Theme.second; }
+                }
+                VerticalLayout { alignment: center; Icon { d: Icons.right; size: 18px; tint: Theme.third; } }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Start Listening"; on: true; clicked => { root.open("search"); } }
+    }
+}
+
+export component CrashDialog inherits Dialog {
+    title: "TeleMusic crashed last time"; wide: 520px;
+    Text {
+        text: "Something went wrong the last time it ran. Your library is safe. This is what the app noted; it wasn't sent anywhere.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    Rectangle {
+        height: min(180px, what.preferred-height + 24px); border-radius: Theme.s; background: Theme.field; clip: true;
+        what := Text {
+            x: 14px; y: 12px; width: parent.width - 28px; text: App.crash-text; font-size: 13px;
+            color: Theme.ink; wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Copy"; clicked => { App.crash-copy(); } }
+        Pill {
+            text: "Report It";
+            clicked => { App.crash-copy(); App.open-link("https://github.com/abn3li/TeleMusic-PC/issues"); }
+        }
+        Pill { text: "Go On"; on: true; clicked => { App.dialog = ""; } }
+    }
+}
+
+export component UpdateDialog inherits Dialog {
+    title: "TeleMusic " + App.update-version + " is out"; wide: 520px;
+    private property <bool> busy: App.update-state == "downloading" || App.update-state == "installing";
+    Text {
+        text: App.update-here
+            ? "You have " + App.version + ". The update is " + App.update-size + "; TeleMusic closes, updates and opens again. Your library and sign-ins stay."
+            : "You have " + App.version + ". This copy wasn't put here by the installer, so get the new one from the project's page.";
+        font-size: 14px; color: Theme.second; wrap: word-wrap;
+    }
+    if App.update-notes != "": Rectangle {
+        height: min(240px, root.height - 260px, notes.preferred-height + 28px); border-radius: Theme.s;
+        background: Theme.field; clip: true;
+        Flickable {
+            content-height: notes.preferred-height + 28px;
+            notes := Text {
+                x: 14px; y: 14px; width: parent.width - 28px; text: App.update-notes; font-size: 13px;
+                color: Theme.ink; wrap: word-wrap;
+            }
+        }
+    }
+    if root.busy: VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            height: 6px; border-radius: 3px; background: Theme.field; clip: true;
+            Rectangle {
+                x: 0; width: parent.width * App.update-progress; height: 100%; border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+        Text {
+            text: App.update-state == "installing" ? "Installing..." : "Downloading... " + round(App.update-progress * 100) + "%";
+            font-size: 13px; color: Theme.second;
+        }
+    }
+    if App.update-error != "": Text { text: App.update-error; font-size: 13px; color: Theme.act; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 8px;
+        if !root.busy: Pill { text: "Skip This Version"; clicked => { App.update-skip(); App.dialog = ""; } }
+        Rectangle { horizontal-stretch: 1; }
+        Pill {
+            text: root.busy ? "Cancel" : "Later"; enabled: App.update-state != "installing";
+            clicked => { App.dialog = ""; }
+        }
+        if !root.busy: Pill {
+            text: !App.update-here ? "Open the Page" : App.update-error != "" ? "Try Again" : "Update Now"; on: true;
+            clicked => { App.update-now(); }
+        }
+    }
+}
+
+export component AddonDialog inherits Dialog {
+    title: "Add " + App.addon-found.name + "?"; wide: 520px;
+    if App.addon-found.about != "": Text {
+        text: App.addon-found.about; font-size: 14px; color: Theme.ink; wrap: word-wrap;
+    }
+    for f in [["Gives", App.addon-found.gives], ["Version", App.addon-found.version], ["Server", App.addon-found.host]]: HorizontalLayout {
+        spacing: 12px;
+        Text { text: f[0]; width: 80px; font-size: 13px; color: Theme.second; }
+        Text {
+            text: f[1]; font-size: 13px; color: Theme.ink; overflow: elide; horizontal-stretch: 1;
+            min-width: 0; preferred-width: 0;
+        }
+    }
+    Text {
+        text: "Someone else runs this server. It's told the title, artist and length of songs you play, and sees your internet address. Add it only if you trust it.";
+        font-size: 13px; color: Theme.second; wrap: word-wrap;
+    }
+    if App.addon-found.exposed: Text {
+        text: "Its link starts with http, so others on the way can read what's sent, keys included.";
+        font-size: 13px; color: Theme.act; wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Add"; on: true; clicked => { App.addon-add(); } }
+    }
+}
+
+export component EditDialog inherits Dialog {
+    title: "Edit Info"; wide: 620px;
+    HorizontalLayout {
+        spacing: 18px;
+        VerticalLayout {
+            alignment: start; spacing: 8px;
+            Cover { width: 146px; height: 146px; pixels: 292; border-radius: 14px; art: App.edit-art; }
+            Pill { text: "Picture..."; clicked => { App.edit-picture(); } }
+        }
+        VerticalLayout {
+            spacing: 10px; horizontal-stretch: 1; alignment: start;
+            Field { placeholder: "Title"; text <=> App.edit-title; }
+            Field { placeholder: "Artist"; text <=> App.edit-artist; }
+            Field { placeholder: "Album"; text <=> App.edit-album; }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "Find Artwork"; d: Icons.search;
+                    clicked => { App.edit-find(App.edit-artist + " " + App.edit-title); }
+                }
+            }
+        }
+    }
+    if App.edit-note != "": Text { text: App.edit-note; font-size: 13px; color: Theme.second; }
+    if App.edit-choices.length > 0: Flickable {
+        height: 88px; content-width: max(self.width, App.edit-choices.length * 92px);
+        for a[i] in App.edit-choices: Rectangle {
+            x: i * 92px; y: 0; width: 84px; height: 84px; border-radius: 12px;
+            Cover { width: 100%; height: 100%; pixels: 168; border-radius: 12px; art: a; }
+            Rectangle {
+                border-radius: 12px; border-width: App.edit-art == a ? 3px : 0px;
+                border-color: Theme.accent;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { App.edit-art = a; } }
+        }
+    }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        Pill { text: "Cancel"; clicked => { App.dialog = ""; } }
+        Pill { text: "Save"; on: true; enabled: App.edit-title != ""; clicked => { App.edit-save(); } }
+    }
+}

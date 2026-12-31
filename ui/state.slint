@@ -1,0 +1,382 @@
+// What the program tells the window, and the calls the window makes back. Rust fills in and answers `App`.
+
+export struct SongRow {
+    id: int, title: string, artist: string, album: string, time: string, art: string, liked: bool, downloaded: bool, source: string, selected: bool,
+    mark: string
+}
+// `icon` draws a coloured tile in place of a cover.
+export struct Card {
+    id: string, params: string, title: string, subtitle: string, art: string, round: bool, icon: string,
+    pinned: bool
+}
+export struct Shelf { title: string, songs: [SongRow], cards: [Card] }
+export struct SpotifyRow { name: string, count: string }
+export struct LyricWord { text: string, from: int, to: int }
+export struct LyricLine { text: string, rtl: bool, other: string, other-rtl: bool, words: [LyricWord], picked: bool }
+export struct Playlist { id: int, name: string }
+export struct Chat { id: string, title: string, kind: string }
+export struct Mood { title: string, params: string, color: color }
+export struct MoodGroup { title: string, moods: [Mood] }
+export struct Fact { name: string, value: string }
+export struct AddonField {
+    key: string, kind: string, label: string, help: string, hint: string, value: string, options: [string]
+}
+export struct AddonRow {
+    id: string, name: string, version: string, host: string, about: string, gives: string, note: string, on: bool, exposed: bool, fields: [AddonField]
+}
+export struct ThemeRow {
+    id: string, name: string, page: color, pan: color, up: color, accent: color, own: bool, code: string
+}
+
+export global App {
+    in property <string> page: "home";       // home, discover, search, list, shelves, grid, settings
+    in property <string> nav: "home";        // the sidebar row lit up
+    in property <bool> can-go-back;
+    out property <bool> top: nav == "discover" || nav == "search" || nav == "songs" || (nav == "library" && page == "grid") || (nav == "settings" && section == ""); // on the side bar itself
+    in property <bool> loading;
+    in property <string> toast;
+
+    in property <[Shelf]> shelves;
+    in property <string> empty-text;
+
+    in property <string> list-title;
+    in property <string> list-subtitle;
+    in property <string> list-art;
+    in property <bool> list-is-library;
+    in property <bool> list-covered;         // the page stands beside its cover, in its colour
+    in property <bool> list-numbered;        // one album: numbers in place of covers
+    in property <string> list-kind;          // Album, Playlist, Artist
+    in property <string> list-length;        // "9 songs, 24 min"
+    in property <int> list-playlist: 0;      // the open playlist, or 0
+    in property <string> sort: "Recently added";
+    in property <[SongRow]> songs;
+    in property <[Card]> cards;
+    in property <[Playlist]> playlists;
+    in property <string> search-kind: "Songs";
+    in-out property <string> query;
+    in property <[string]> recent-searches;
+    callback forget-search(string);          // or "" for all
+    in property <bool> picking;              // a chat's songs, to choose from
+
+    in property <int> count-songs;
+    in property <int> count-liked;
+    in property <int> count-telegram;
+    in property <int> count-downloads;
+    in property <int> count-albums;
+    in property <int> count-artists;
+    in property <int> count-playlists;
+
+    in property <SongRow> current;
+    in property <bool> playing;
+    in property <bool> buffering;
+    in property <float> position;            // 0..1
+    in property <string> time-now: "0:00";
+    in property <string> time-left: "0:00";
+    in property <bool> shuffle;
+    in property <int> repeat;                // 0 off, 1 all, 2 one
+    in-out property <float> volume: 1;
+    in property <image> cover;
+    in property <image> backdrop;
+    in property <[LyricLine]> lyrics;
+    in property <string> lyrics-note;
+    in property <int> lyric: -1;
+    in property <int> lyric-ms;             // moves only while words are lit one by one
+    in property <[SongRow]> queue;
+    in-out property <bool> player-open;
+    in property <bool> own-frame;           // the title bar is drawn here (see frame.rs)
+    in property <bool> win-max;
+    in property <bool> win-active: true;
+    in property <int> win-hover;            // 1 minimize, 2 maximize, 3 close
+    in property <int> win-press;
+    callback win-press-button(int);
+    in-out property <string> side-panel: "lyrics"; // lyrics, queue, similar, info
+    callback side-open();
+    in property <[SongRow]> similar;
+    in property <string> similar-note;
+    callback play-similar(int);
+    in property <[Fact]> now-facts;
+    in property <string> quality;            // "FLAC 48 kHz"
+    in-out property <bool> vinyl;
+
+    in property <string> tg-state: "setup";  // setup, connecting, phone, code, password, ready
+    in property <string> tg-error;
+    in property <string> tg-hint;
+    in property <bool> tg-busy;
+    in property <string> sync-text;
+    in property <[Chat]> chats;
+    in property <string> cache-size;
+    in property <string> downloads-folder;
+
+    in property <int> art-version;
+    pure callback art(string, int, int) -> image;
+    pure callback shade(string, int) -> color; // a cover's colour, clear until it's here
+    out property <length> foot: current.id != 0 ? 98px : 22px; // the floating bar's room
+
+    callback go(string);
+    callback back();
+    callback open-card(Card);
+    callback play-card(Card);
+    callback pin(Card);
+    callback download-all();
+    callback open-playlist(int);
+    callback search(string);
+    callback set-search-kind(string);
+    callback filter(string);
+    callback next-sort();
+    callback play-row(int);                  // in the open list
+    callback play-shelf(int, int);
+    callback play-all(bool);
+    callback play-next(int);
+    callback like(int);
+    callback download(int);
+    callback save-copy(int);
+    callback copy-file(int);
+    callback show-file(int);
+    callback pick-downloads-folder();
+    callback remove(int);
+    callback add-to-playlist(int, int);
+    callback new-playlist(string, int);      // name, a song to put in it or 0
+    callback delete-playlist(int);
+    callback remove-from-playlist(int);
+
+    callback toggle-play();
+    callback next();
+    callback previous();
+    callback seek(float);
+    callback seek-by(int);
+    callback turn-record(float, bool);       // turns so far, and whether it was let go
+    in property <string> turned-to;          // the time it would go to, while it's held
+    callback set-volume(float);
+    callback toggle-shuffle();
+    callback toggle-repeat();
+    callback jump(int);
+    callback queue-remove(int);
+    callback queue-move(int, int);           // from, to
+    callback lyric-clicked(int);
+    in property <bool> lyrics-looking;
+    callback lyrics-again();
+    in property <bool> by-word: true;
+    callback set-by-word(bool);
+    in property <bool> word-motion: true;
+    callback set-word-motion(bool);
+    in property <bool> fade-lines;
+    callback set-fade-lines(bool);
+    in property <bool> moving-back;
+    callback set-moving-back(bool);
+    in property <image> clip;               // the moving cover's picture now
+    in property <bool> moving;
+    callback set-moving(bool);
+    in property <bool> exact;
+    callback set-exact(bool);
+    in property <bool> sharing;             // clicks on lines pick them for a picture
+    in property <int> share-count;
+    in property <image> share-picture;
+    callback share-mode(bool);
+    callback share-make();
+    callback share-copy();
+    callback share-save();
+    callback set-vinyl(bool);
+
+    callback tg-setup(string, string);
+    callback tg-phone(string);
+    callback tg-code(string);
+    callback tg-password(string);
+    callback tg-sign-out();
+    in-out property <string> tg-proxy;
+    callback set-proxy(string);
+    callback tg-retry();
+    callback tg-restart();
+    callback load-chats();
+    callback sync-chat(Chat);
+    callback pick-from-chat(Chat);
+    callback add-folder();
+    callback clear-cache();
+    callback open-link(string);
+
+    in property <string> yt-state: "out";   // out, waiting (for the sign-in window), in
+    in property <string> yt-name;
+    in property <string> yt-photo;
+    in property <string> yt-error;
+    in property <bool> yt-busy;
+    in property <bool> yt-likes;
+    callback yt-sign-in();
+    callback yt-cancel();
+    callback yt-sign-out();
+    callback yt-paste(string);
+    callback set-yt-likes(bool);
+    in property <bool> yt-likes-telegram;
+    callback set-yt-likes-telegram(bool);
+    in property <SongRow> same-mine;         // "Is this the same song?"
+    in property <SongRow> same-found;
+    callback same-answer(bool);
+    in property <string> yt-quality: "Normal";
+    callback set-yt-quality(string);
+    in property <bool> yt-history;
+    callback set-yt-history(bool);
+    in property <[Playlist]> yt-playlists;  // the account's own; the id is the place in this list
+    in property <bool> yt-own;              // the open page is one of them
+    in property <string> yt-saving;         // what the page's button says, or ""
+    callback yt-add(int, int);              // playlist, song
+    callback yt-take-out(int);
+    callback yt-rename(string);
+    callback yt-delete();
+    callback yt-save();
+    callback yt-new-playlist(string, int);
+
+    in property <bool> updates: true;
+    in property <string> update-version;    // a newer one than this, or ""
+    in property <string> update-page;
+    in property <string> update-notes;
+    in property <string> update-size;
+    in property <bool> update-here;        // it can replace this copy by itself
+    in property <string> update-state;     // "", looking, downloading, installing
+    in property <float> update-progress;
+    in property <string> update-error;
+    callback set-updates(bool);
+    callback update-look();
+    callback update-now();
+    callback update-later();
+    callback update-skip();
+    in property <string> crash-text;
+    callback crash-copy();
+    in property <[string]> dns-names;
+    in property <string> dns;
+    callback set-dns(string);
+
+    // ---- Added with the second version ----
+    in property <string> theme: "mocha";  // dark, light, system
+    in property <string> theme-name;
+    in property <[ThemeRow]> themes;
+    in property <[color]> accents;           // of the theme in use
+    in property <int> accent-at;
+    in property <bool> follow-windows;
+    in-out property <string> theme-text;     // how adding one went
+    in property <color> tint: #26262B;       // the playing song's cover
+    in property <color> page-tint: #00000000;
+    in property <string> section;            // of the settings page
+    in property <string> greeting;
+    in property <string> today;
+    in property <[string]> mix-arts;         // three covers, or none while little was played
+    in property <string> mix-names;
+    callback play-mix();
+    in property <[SongRow]> quick;
+    in property <[Mood]> moods;
+    in property <[MoodGroup]> mood-groups;
+    in property <bool> offline;
+    in property <int> selected-count;
+    in property <string> library-kind: "Albums";
+    in-out property <string> library-view: "shelf"; // shelf, grid, list
+    callback set-library-view(string);
+    in property <bool> round-art;
+
+    in-out property <string> dialog;         // "", playlist, edit, info, addon, same, welcome, crash, update
+    in-out property <int> dialog-song;       // 0: none, -1: the selected ones
+    in-out property <string> edit-title;
+    in-out property <string> edit-artist;
+    in-out property <string> edit-album;
+    in-out property <string> edit-art;
+    in property <[string]> edit-choices;
+    in property <string> edit-note;
+    in property <[Fact]> facts;
+
+    in property <bool> eq-on;
+    in property <string> eq-preset: "Flat";
+    in property <[float]> eq-gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in property <string> eq-output;          // the sound device these are for
+    in property <int> crossfade;             // seconds
+    in property <bool> crossfade-albums;     // songs of one album follow without it
+    callback set-crossfade-albums(bool);
+    in property <bool> crossfade-skips;
+    callback set-crossfade-skips(bool);
+    in property <bool> normalize;
+    in property <bool> autoplay;
+    in property <[Fact]> signal;
+    in property <string> sleep-text;         // "" while the timer is off
+    in property <bool> translating;
+    in property <string> translate-note;
+    in property <string> language: "Arabic";
+    in property <[string]> languages;
+    in property <string> lyrics-shift;       // "+0.5 s"
+    in property <string> import-text;
+    in property <bool> import-busy;
+    in property <string> sp-state: "out";   // out, waiting, in
+    in property <string> sp-name;
+    in property <string> sp-error;
+    in property <string> sp-client;
+    in property <string> sp-redirect;
+    in property <bool> sp-busy;
+    in property <[SpotifyRow]> sp-playlists;
+    callback sp-sign-in(string);
+    callback sp-cancel();
+    callback sp-sign-out();
+    callback sp-import(int);
+    callback sp-copy();
+    in property <string> backup-text;
+    in property <bool> backup-busy;
+    in property <string> backup-place;      // the Telegram chat backups go to
+    in property <[Fact]> tg-backups;        // when, and which message
+    callback backup-to-telegram();
+    callback find-backups();
+    callback restore-from-telegram(string);
+    in property <image> tg-qr;
+    in property <int> cache-limit: 2;        // GB
+    in property <string> version;
+
+    in property <[AddonRow]> addons;
+    in property <AddonRow> addon-found;      // read from a link, not added yet
+    in property <bool> addon-busy;
+    in property <string> addon-text;
+    in-out property <string> addon-open;     // the one whose settings show
+    in property <bool> better-youtube;
+    in property <bool> better-telegram;
+    callback addon-find(string);
+    callback addon-add();
+    callback addon-on(string, bool);
+    callback addon-remove(string);
+    callback addon-refresh(string);
+    callback addon-set(string, string, string); // addon, setting, value
+    callback set-better(bool, bool);         // Telegram songs or YouTube's, on
+
+    callback set-theme(string);
+    callback set-accent(int);
+    callback set-corner(int);
+    callback set-follow-windows(bool);
+    callback windows-is(bool);               // dark
+    callback theme-add(string);              // a code or a Base16 file's text
+    callback theme-make(string, color, color); // name, background, accent
+    callback theme-file();
+    callback theme-remove(string);
+    callback open-mood(Mood);
+    callback set-library-kind(string);
+    callback play-quick(int);
+    callback radio(int);
+    callback open-artist(int);
+    callback open-album(int);
+    callback select(int);
+    callback select-none();
+    callback on-selected(string);            // play, next, like, download, remove
+    callback edit-open(int);
+    callback edit-find(string);
+    callback edit-picture();
+    callback edit-save();
+    callback info-open(int);
+    callback queue-up(int);
+    callback set-eq(bool);
+    callback set-preset(string);
+    callback set-band(int, float);
+    callback set-crossfade(int);
+    callback set-normalize(bool);
+    callback set-autoplay(bool);
+    callback set-offline(bool);
+    callback set-sleep(int);                 // minutes, 0 off, -1 at the end of the song
+    callback set-translating(bool);
+    callback set-language(string);
+    callback shift-lyrics(int);              // ms, 0 puts it back
+    callback import-link(string);
+    callback backup();
+    callback restore();
+    callback set-backup-place(Chat);
+    callback tg-qr-start();
+    callback toggle-mute();
+    callback set-cache-limit(int);
+}

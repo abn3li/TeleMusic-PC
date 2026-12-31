@@ -1,0 +1,328 @@
+// The windows themselves: the sidebar, the page in the middle, the player's bar, and the keys.
+import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
+import { Deep, Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Field, Icon, Pill, Round } from "parts.slint";
+import { Home, Shelves } from "home.slint";
+import { CardGrid, CardList, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs } from "library.slint";
+import {
+    AddonDialog, CrashDialog, EditDialog, InfoDialog, PlaylistDialog, RenameDialog, SameDialog, ShareDialog, UpdateDialog, WelcomeDialog, YouTubeDeleteDialog
+} from "dialogs.slint";
+import { NowPlaying, PlayerBar } from "player.slint";
+import { Settings } from "settings.slint";
+import { Spinner, Palette } from "std-widgets.slint";
+
+export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact }
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> d;
+    in property <bool> on;
+    callback clicked();
+    width: 76px; height: 58px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Rectangle {
+        y: 0; width: 52px; height: 36px; border-radius: min(12px, Theme.r);
+        background: root.on ? Theme.raised : touch.has-hover ? Theme.hover : transparent;
+        animate background { duration: 120ms; }
+        Icon { d: root.d; size: 21px; tint: root.on || touch.has-hover ? Theme.ink : Theme.second; }
+    }
+    Text {
+        y: 40px; text: root.text; font-size: 12px; font-weight: root.on ? 700 : 500;
+        color: root.on || touch.has-hover ? Theme.ink : Theme.second;
+    }
+}
+
+// The window's buttons, in the glyphs Windows draws them with. Windows itself answers the pointer
+// here, so there's nothing to touch.
+component TitleBar inherits Rectangle {
+    private property <color> ink: App.player-open ? Deep.ink : Theme.ink;
+    opacity: App.win-active ? 1 : 0.6;
+    HorizontalLayout {
+        alignment: end;
+        for b in [
+            { n: 1, d: "\u{E921}", label: "Minimize" },
+            { n: 2, d: App.win-max ? "\u{E923}" : "\u{E922}", label: App.win-max ? "Restore" : "Maximize" },
+            { n: 3, d: "\u{E8BB}", label: "Close" },
+        ]: Rectangle {
+            private property <bool> over: App.win-hover == b.n;
+            private property <bool> held: App.win-press == b.n;
+            width: 46px;
+            background: !self.over ? transparent
+                : b.n == 3 ? (self.held ? #C42B1CCC : #C42B1C)
+                : root.ink.with-alpha(0.1);
+            accessible-role: button; accessible-label: b.label;
+            accessible-action-default => { App.win-press-button(b.n); }
+            Text {
+                text: b.d; font-family: "Segoe MDL2 Assets"; font-size: 10px;
+                color: parent.over && b.n == 3 ? white : root.ink;
+                opacity: parent.held && b.n != 3 ? 0.6 : 1;
+            }
+        }
+    }
+}
+
+component Sidebar inherits Rectangle {
+    private property <bool> low: root.height < 640px;
+    width: 88px;
+    VerticalLayout {
+        padding-top: 20px; padding-bottom: root.low ? 8px : 18px; spacing: root.low ? 2px : 10px;
+        // The phone app's icon, in its own colours whatever the theme.
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px; height: 44px; border-radius: 10px; background: #E64366;
+                Icon { d: Icons.note; tint: white; size: 28px; }
+            }
+        }
+        Rectangle { height: root.low ? 4px : 8px; }
+        for n in [{ id: "home", n: "Home", d: Icons.home }, { id: "discover", n: "Discover", d: Icons.compass }, { id: "library", n: "Library", d: Icons.library }, { id: "search", n: "Search", d: Icons.search }]: HorizontalLayout {
+            alignment: center;
+            NavItem { text: n.n; d: n.d; clicked => { App.go(n.id); }
+                on: App.nav == n.id || (n.id == "library" && (App.nav == "songs" || App.nav == "liked" || App.nav == "telegram" || App.nav == "downloads" || App.nav == "recent" || App.nav == "playlist"));
+                }
+        }
+        Rectangle { min-height: 0; vertical-stretch: 1; }
+        if App.offline: HorizontalLayout {
+            alignment: center;
+            NavItem { text: "Offline"; d: Icons.offline; on: true; clicked => { App.set-offline(false); } }
+        }
+        HorizontalLayout {
+            alignment: center;
+            NavItem {
+                text: "Themes"; d: Icons.palette;
+                on: App.nav == "settings" && App.section == "appearance";
+                clicked => { App.go("settings/appearance"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            NavItem {
+                text: "Settings"; d: Icons.gear;
+                on: App.nav == "settings" && App.section != "appearance";
+                clicked => { App.go("settings"); }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: App.current.id == 0 ? "TeleMusic" : App.current.title + " - " + App.current.artist;
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1280px; preferred-height: 820px;
+    min-width: 820px; min-height: 560px;
+    background: Theme.ground;
+    default-font-family: "Archivo";
+    private property <bool> dark: Theme.dark;
+    private property <bool> follow: App.follow-windows;
+    private property <bool> palette-dark: Palette.foreground == #FFFFFF;
+    private property <string> dialog: App.dialog;
+    function follow-theme() {
+        // With no scheme of its own the palette shows what Windows is set to.
+        Palette.color-scheme = App.follow-windows ? ColorScheme.unknown
+            : Theme.dark ? ColorScheme.dark
+            : ColorScheme.light;
+        if (App.follow-windows) { App.windows-is(root.palette-dark); }
+    }
+    init => { root.follow-theme(); }
+    changed dark => { root.follow-theme(); }
+    changed follow => { root.follow-theme(); }
+    changed palette-dark => { if (App.follow-windows) { App.windows-is(root.palette-dark); } }
+    private property <string> last-dialog;
+    changed dialog => {
+        // Closed in any way, the update waits until tomorrow and its download stops.
+        if (root.last-dialog == "update" && root.dialog != "update") { App.update-later(); }
+        root.last-dialog = root.dialog;
+        if (root.dialog == "") { keys.focus(); }
+    }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (App.dialog != "") { App.dialog = ""; } else if (App.player-open) { App.player-open = false; } else if (App.selected-count > 0) { App.select-none(); } else { App.back(); }
+                return accept;
+            }
+            if (App.dialog != "") { return reject; }
+            if (e.text == " ") { App.toggle-play(); return accept; }
+            if (e.modifiers.control && (e.text == "k" || e.text == "f")) {
+                App.player-open = false; App.go("search"); return accept;
+            }
+            if (e.modifiers.control && e.text == Key.RightArrow) { App.next(); return accept; }
+            if (e.modifiers.control && e.text == Key.LeftArrow) { App.previous(); return accept; }
+            if (e.modifiers.control && e.text == Key.UpArrow) {
+                App.set-volume(min(1, App.volume + 0.05)); return accept;
+            }
+            if (e.modifiers.control && e.text == Key.DownArrow) {
+                App.set-volume(max(0, App.volume - 0.05)); return accept;
+            }
+            if (e.text == Key.RightArrow) { App.seek-by(5); return accept; }
+            if (e.text == Key.LeftArrow) { App.seek-by(-5); return accept; }
+            return reject;
+        }
+        // Placed by hand, so the window's size never depends on what's in it.
+        main := Rectangle {
+            x: 88px; y: 0; width: root.width - 88px; height: root.height; clip: true;
+            private property <bool> library: App.nav == "songs" || (App.nav == "library" && App.page == "grid");
+            private property <bool> rows: App.search-kind == "Songs" || App.search-kind == "My Library";
+            // Tells apart the pages that belong beside a cover once they have arrived.
+            private property <bool> beside: App.page == "list" && App.list-covered;
+            private property <bool> blank: App.page == "search" && App.query == "" && App.recent-searches.length > 0;
+            private property <length> head: self.library ? 162px : App.page == "search" ? 160px : 100px;
+            private property <length> tall: self.height - self.head;
+            if App.page == "home": Home { x: 0; y: 0; width: 100%; height: 100%; }
+            if main.beside: CoverPage { x: 0; y: 0; width: 100%; height: 100%; }
+            if main.beside && App.can-go-back: Round {
+                x: 24px; y: 34px; d: Icons.back; label: "Back";
+                clicked => { App.back(); }
+            }
+            if main.library: LibraryHead { x: 0; y: 0; width: 100%; height: main.head; }
+            if App.page != "home" && !main.library && !main.beside: Header {
+                x: 0; y: 0; width: 100%;
+                title: App.page == "search" ? "Search" : App.page == "shelves" ? "" : App.list-title;
+                note: "";
+                if App.page == "list" && App.list-length != "": VerticalLayout {
+                    alignment: center;
+                    Text { text: App.list-length; font-size: 14px; color: Theme.second; }
+                }
+                if App.page == "list" && App.list-is-library && main.width > 860px: VerticalLayout {
+                    alignment: center;
+                    Field {
+                        width: 180px; height: 44px; placeholder: "Filter"; d: Icons.search;
+                        accepted(t) => { App.filter(t); }
+                        changed text => { App.filter(self.text); }
+                    }
+                }
+                if App.page == "list" && App.songs.length > 0 && App.list-is-library && App.nav != "recent": VerticalLayout {
+                    alignment: center;
+                    Round { d: Icons.sort; label: "Sort: " + App.sort; clicked => { App.next-sort(); } }
+                }
+                if App.picking && App.songs.length > 0: VerticalLayout {
+                    alignment: center;
+                    Pill { height: 44px; text: "Add All"; d: Icons.plus; clicked => { App.on-selected("keep-all"); } }
+                }
+                if App.page == "list" && App.songs.length > 0: VerticalLayout {
+                    alignment: center;
+                    Round { d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
+                }
+                if App.page == "list" && App.songs.length > 0: VerticalLayout {
+                    alignment: center;
+                    Pill { height: 44px; text: "Play"; d: Icons.play; on: true; clicked => { App.play-all(false); } }
+                }
+                if App.page == "search": VerticalLayout {
+                    alignment: center;
+                    Field {
+                        width: min(460px, main.width * 0.5);
+                        placeholder: App.search-kind == "My Library" ? "Your library" : "Songs, albums, artists";
+                        d: Icons.search;
+                        text <=> App.query;
+                        init => { self.take-focus(); }
+                        accepted(t) => { App.search(t); }
+                    }
+                }
+            }
+            if App.page == "search": HorizontalLayout {
+                x: 24px; y: 104px; height: 40px; spacing: 8px; alignment: start;
+                for k in ["Songs", "Albums", "Artists", "Playlists", "My Library"]: Pill {
+                    text: k; on: App.search-kind == k;
+                    clicked => { App.set-search-kind(k); }
+                }
+            }
+            Rectangle {
+                x: 0; y: main.head; width: 100%; height: main.tall; clip: true;
+                if App.page == "discover" || App.page == "shelves": Shelves { width: 100%; height: 100%; }
+                if main.blank: RecentSearches { width: 100%; height: parent.height - App.foot + 16px; y: 0; }
+                if !main.blank && !main.beside && (App.page == "list" || (App.page == "search" && main.rows)) && (App.songs.length > 0 || App.cards.length == 0): Songs {
+                    width: 100%; height: 100%;
+                }
+                if main.library && App.page == "grid" && App.library-view == "shelf" && App.cards.length > 0: ShelfView {
+                    width: 100%; height: 100%; cards: App.cards; at: 3;
+                }
+                if main.library && App.page == "grid" && App.library-view == "list": CardList {
+                    y: 0; width: 100%; height: parent.height - App.foot + 16px; cards: App.cards;
+                }
+                if (App.page == "grid" && !(main.library && App.library-view != "grid")) || (App.page == "search" && !main.rows && !main.blank) || (!main.beside && App.page == "list" && App.songs.length == 0): CardGrid {
+                    width: 100%; height: 100%; cards: App.cards;
+                }
+                if App.page == "settings": Settings { y: 0; width: 100%; height: parent.height - App.foot + 16px; }
+            }
+            if App.loading: Spinner { indeterminate: true; width: 36px; height: 36px; }
+            if !App.loading && !main.blank && App.empty-text != "": Text {
+                x: main.beside ? main.width * 0.42 + 40px : (parent.width - self.width) / 2;
+                width: min(main.beside ? main.width * 0.5 : parent.width - 80px, 460px);
+                text: App.empty-text; color: Theme.second; font-size: 15px; wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            // Pages fade out under the floating bar.
+            if App.current.id != 0: Rectangle {
+                y: parent.height - self.height; height: 120px;
+                background: @linear-gradient(0deg, Theme.ground 0%, Theme.ground 48%, Theme.ground.with-alpha(0) 100%);
+            }
+            if App.selected-count > 0: Selection { y: parent.height - self.height - App.foot + 6px; }
+            if App.current.id != 0: PlayerBar { x: 0; y: parent.height - self.height - 18px; width: 100%; }
+        }
+        Sidebar { x: 0; y: 0; height: root.height; }
+        NowPlaying {
+            width: 100%; height: root.height; x: 0;
+            y: App.player-open ? 0 : root.height + 4px;
+            visible: self.y < root.height;
+            animate y { duration: 360ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        if App.own-frame: TitleBar { x: 0; y: 0; width: 100%; height: 32px; }
+        if App.dialog == "playlist": PlaylistDialog { width: 100%; height: 100%; }
+        if App.dialog == "yt-playlist": PlaylistDialog { width: 100%; height: 100%; youtube: true; }
+        if App.dialog == "share": ShareDialog { width: 100%; height: 100%; }
+        if App.dialog == "yt-rename": RenameDialog { width: 100%; height: 100%; }
+        if App.dialog == "yt-delete": YouTubeDeleteDialog { width: 100%; height: 100%; }
+        if App.dialog == "edit": EditDialog { width: 100%; height: 100%; }
+        if App.dialog == "addon": AddonDialog { width: 100%; height: 100%; }
+        if App.dialog == "same": SameDialog { width: 100%; height: 100%; }
+        if App.dialog == "welcome": WelcomeDialog { width: 100%; height: 100%; }
+        if App.dialog == "crash": CrashDialog { width: 100%; height: 100%; }
+        if App.dialog == "update": UpdateDialog { width: 100%; height: 100%; }
+        if App.dialog == "info": InfoDialog { width: 100%; height: 100%; }
+        if App.toast != "": Rectangle {
+            y: parent.height - 176px;
+            width: min(parent.width - 80px, message.preferred-width + 44px);
+            height: message.preferred-height + 24px;
+            border-radius: self.height / 2; background: Theme.dark ? Theme.lifted : Theme.ink;
+            drop-shadow-blur: 24px; drop-shadow-color: #00000070;
+            message := Text {
+                width: min(root.width - 124px, self.preferred-width); text: App.toast;
+                color: Theme.dark ? Theme.ink : Theme.side; font-size: 14px; wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+// Google's page fills this window below the bar (see sign_in.rs).
+export component SignInWindow inherits Window {
+    in property <color> back;
+    in property <color> ink;
+    in property <color> dim;
+    in property <bool> refused;
+    out property <length> bar: 56px;
+    callback cancel();
+    title: "Sign in to YouTube Music";
+    icon: @image-url("../assets/icon.png");
+    background: root.back;
+    preferred-width: 520px; preferred-height: 760px; min-width: 380px; min-height: 480px;
+    HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.bar; padding-left: 18px; padding-right: 18px; spacing: 16px;
+        Text { horizontal-stretch: 1; min-width: 0; vertical-alignment: center; wrap: word-wrap; font-size: 13px; color: root.refused ? root.ink : root.dim;
+            text: root.refused ? "Google refused this window. Cancel, then use \"Google Refuses the Window?\" in Settings."
+                : "This is Google's own page. The window closes by itself when you're in.";
+            }
+        Text {
+            text: "Cancel"; vertical-alignment: center; font-size: 14px; font-weight: 600;
+            color: root.ink; accessible-role: button;
+            accessible-action-default => { root.cancel(); }
+            TouchArea { mouse-cursor: pointer; clicked => { root.cancel(); } }
+        }
+    }
+    Text { y: root.bar + 80px; text: "Opening Google..."; color: root.dim; font-size: 14px; }
+}

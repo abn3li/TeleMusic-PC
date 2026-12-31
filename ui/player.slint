@@ -1,0 +1,699 @@
+// The player: its bar at the bottom, and the full page with lyrics and queue.
+import { App } from "state.slint";
+import { Deep, Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Cover, Icon, IconButton, SongItem } from "parts.slint";
+import { ListView, Spinner } from "std-widgets.slint";
+
+component Times inherits HorizontalLayout {
+    in property <color> tint;
+    in property <string> middle;
+    in property <length> pad;
+    padding-left: root.pad; padding-right: root.pad; spacing: 8px;
+    Text {
+        text: App.time-now; font-size: 13px; font-weight: 600; color: root.tint;
+        vertical-alignment: center; width: 50px;
+    }
+    Text {
+        text: root.middle; font-size: 12px; font-weight: 500; color: root.tint; opacity: 0.75;
+        vertical-alignment: center; horizontal-alignment: center; overflow: elide;
+        horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+    }
+    Text {
+        text: App.time-left; font-size: 13px; font-weight: 600; color: root.tint;
+        vertical-alignment: center; horizontal-alignment: right; width: 50px;
+    }
+}
+
+// The song's length as one wide block that fills as it plays.
+component Seek inherits Rectangle {
+    in property <color> base;
+    in property <color> fill;
+    in property <color> ink;
+    in property <color> lit;                 // text over the fill
+    in property <string> middle;
+    in property <length> pad: 16px;
+    private property <float> drag;
+    private property <float> shown: touch.pressed ? root.drag : App.position;
+    function at(x: length) -> float { return clamp(x / root.width, 0, 1); }
+    background: root.base;
+    accessible-role: slider; accessible-label: "Seek"; accessible-value: round(root.shown * 100);
+    Times { width: 100%; height: 100%; tint: root.ink; middle: root.middle; pad: root.pad; }
+    Rectangle {
+        x: 0; width: parent.width * root.shown; height: 100%;
+        border-radius: min(root.border-radius, self.width / 2); background: root.fill;
+    }
+    Rectangle {
+        x: 0; width: parent.width * root.shown; height: 100%; clip: true;
+        Times { x: 0; width: root.width; height: 100%; tint: root.lit; middle: root.middle; pad: root.pad; }
+    }
+    if touch.has-hover && !touch.pressed: Rectangle {
+        x: touch.mouse-x - 1px; width: 2px; background: root.ink; opacity: 0.5;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag = root.at(self.mouse-x);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { App.seek(root.drag); }
+        }
+        moved => { root.drag = root.at(self.mouse-x); }
+    }
+}
+
+component Block inherits Rectangle {
+    in property <string> d;
+    in property <string> label;
+    in property <color> tint;
+    in property <color> over;
+    in property <bool> one;                  // Repeat, for a single song
+    callback clicked();
+    callback turned(float);                  // the wheel
+    accessible-role: button; accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    if touch.has-hover: Rectangle { border-radius: root.border-radius; background: root.over; }
+    Icon { d: root.d; tint: root.tint; size: 20px; opacity: touch.pressed ? 0.6 : 1; }
+    if root.one: Text { text: "1"; font-size: 9px; font-weight: 700; color: root.tint; }
+    touch := TouchArea {
+        mouse-cursor: pointer; clicked => { root.clicked(); }
+        scroll-event(e) => { root.turned(e.delta-y / 1px); return accept; }
+    }
+}
+
+component Playing inherits HorizontalLayout {
+    in property <color> tint;
+    in property <color> over;
+    in property <length> each: 48px;
+    in property <length> round;
+    Block {
+        width: root.each; d: Icons.prev; label: "Previous"; tint: root.tint; over: root.over;
+        border-radius: root.round;
+        clicked => { App.previous(); }
+    }
+    Rectangle {
+        width: root.each;
+        if App.buffering && App.playing: Spinner { indeterminate: true; width: 24px; height: 24px; }
+        if !(App.buffering && App.playing): Block {
+            width: 100%; height: 100%; d: App.playing ? Icons.pause : Icons.play;
+            label: App.playing ? "Pause" : "Play"; tint: root.tint; over: root.over;
+            border-radius: root.round;
+            clicked => { App.toggle-play(); }
+        }
+    }
+    Block {
+        width: root.each; d: Icons.next; label: "Next"; tint: root.tint; over: root.over;
+        border-radius: root.round;
+        clicked => { App.next(); }
+    }
+}
+
+component VolumeBlock inherits Rectangle {
+    in property <color> tint;
+    in property <color> over;
+    in property <color> base;
+    in property <color> fill;
+    Block {
+        width: 100%; height: 100%; border-radius: root.border-radius;
+        d: App.volume == 0 ? Icons.mute : Icons.volume; label: "Volume"; tint: root.tint; over: root.over;
+        clicked => { up.show(); }
+        turned(by) => { App.set-volume(clamp(App.volume + (by > 0 ? 0.05 : -0.05), 0, 1)); }
+    }
+    up := PopupWindow {
+        x: 0; y: -196px; width: root.width; height: 188px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: root.base; border-radius: root.border-radius;
+            drop-shadow-blur: 24px; drop-shadow-color: #00000050; drop-shadow-offset-y: 6px;
+            Text { y: 12px; text: round(App.volume * 100); font-size: 12px; font-weight: 600; color: root.tint; }
+            track := Rectangle {
+                y: 36px; width: 24px; height: 104px;
+                function set(at: length) { App.set-volume(clamp(1 - at / self.height, 0, 1)); }
+                Rectangle {
+                    width: 8px; border-radius: 4px; clip: true; background: root.tint.with-alpha(0.2);
+                    Rectangle {
+                        y: parent.height * (1 - App.volume); height: parent.height * App.volume;
+                        background: root.fill;
+                    }
+                }
+                slide := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { track.set(self.mouse-y); } }
+                    moved => { track.set(self.mouse-y); }
+                }
+            }
+            Block {
+                y: 146px; width: 36px; height: 36px; border-radius: 18px;
+                d: App.volume == 0 ? Icons.mute : Icons.volume; label: "Mute"; tint: root.tint;
+                over: root.over;
+                clicked => { App.toggle-mute(); }
+            }
+        }
+    }
+}
+
+// Floats over the bottom of every page.
+export component PlayerBar inherits Rectangle {
+    private property <length> spare: min(978px, root.width - 32px) - 412px;
+    private property <length> name: max(150px, root.spare * 0.417);
+    private property <length> round: min(18px, Theme.r);
+    height: 60px;
+    HorizontalLayout {
+        alignment: center; spacing: 8px;
+        Rectangle {
+            width: root.name; border-radius: root.round; background: Theme.card;
+            accessible-role: button; accessible-label: "Open the player";
+            accessible-action-default => { open.clicked(); }
+            if open.has-hover: Rectangle { border-radius: root.round; background: Theme.hover; }
+            open := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (App.side-panel == "queue") { App.side-panel = "lyrics"; }
+                    App.side-open(); App.player-open = true;
+                }
+            }
+            HorizontalLayout {
+                padding-left: 8px; padding-right: 6px; spacing: 11px;
+                VerticalLayout { alignment: center; Cover { width: 44px; height: 44px; art: App.current.art; } }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                    Text {
+                        text: App.current.title; overflow: elide; font-size: 14px; font-weight: 700;
+                        color: Theme.ink;
+                    }
+                    Text { text: App.current.artist; overflow: elide; font-size: 13px; color: Theme.second; }
+                }
+                if root.name > 190px: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 18px; label: "Like";
+                        d: App.current.liked ? Icons.star : Icons.star-line;
+                        tint: App.current.liked ? Theme.act : Theme.second;
+                        clicked => { App.like(App.current.id); }
+                    }
+                }
+            }
+        }
+        Seek {
+            width: root.spare - root.name; border-radius: root.round; base: Theme.card;
+            fill: Theme.raised; ink: Theme.ink; lit: Theme.ink;
+            middle: root.spare - root.name > 230px ? App.quality : "";
+        }
+        Rectangle {
+            width: 52px; border-radius: root.round; background: Theme.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.shuffle;
+                label: "Shuffle"; tint: App.shuffle ? Theme.act : Theme.second; over: Theme.hover;
+                clicked => { App.toggle-shuffle(); }
+            }
+        }
+        Rectangle {
+            width: 156px; border-radius: root.round; background: Theme.card;
+            Playing { x: 6px; width: 144px; height: 100%; tint: Theme.ink; over: Theme.hover; round: root.round; }
+        }
+        Rectangle {
+            width: 52px; border-radius: root.round; background: Theme.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.repeat;
+                label: "Repeat"; one: App.repeat == 2;
+                tint: App.repeat > 0 ? Theme.act : Theme.second; over: Theme.hover;
+                clicked => { App.toggle-repeat(); }
+            }
+        }
+        Rectangle {
+            width: 52px; border-radius: root.round; background: Theme.card;
+            VolumeBlock {
+                width: 100%; height: 100%; border-radius: root.round; tint: Theme.ink;
+                over: Theme.hover; base: Theme.raised; fill: Theme.act;
+            }
+        }
+        Rectangle {
+            width: 52px; border-radius: root.round; background: Theme.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.queue;
+                label: "Queue"; tint: Theme.ink; over: Theme.hover;
+                clicked => { App.side-panel = "queue"; App.player-open = true; }
+            }
+        }
+    }
+}
+
+component Vinyl inherits Rectangle {
+    private property <angle> turn;
+    private property <angle> held;           // where the pointer last was around the middle
+    private property <float> turns;          // since it was taken hold of
+    Timer {
+        interval: 16ms;
+        running: App.playing && !App.buffering && App.player-open && App.vinyl && !hand.pressed;
+        triggered => { root.turn = mod(root.turn / 1deg + 1.2, 360) * 1deg; }
+    }
+    disc := Rectangle {
+        width: root.width * 0.94; height: self.width; x: 0; y: root.height - self.height;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #1B1B1D 0%, #0B0B0C 60%, #1A1A1C 92%, #050505 100%);
+        drop-shadow-blur: 40px; drop-shadow-color: #000000A0; drop-shadow-offset-y: 12px;
+        for i in 14: Rectangle {
+            width: disc.width * (0.44 + i * 0.038); height: self.width;
+            border-radius: self.width / 2; border-width: 1px; border-color: mod(i, 4) == 0 ? #FFFFFF1C : #FFFFFF0C;
+        }
+        // Light on the grooves stays still while the record turns.
+        Rectangle {
+            border-radius: disc.width / 2;
+            background: @conic-gradient(#FFFFFF00 0deg, #FFFFFF14 35deg, #FFFFFF00 70deg, #FFFFFF00 180deg, #FFFFFF10 215deg, #FFFFFF00 250deg, #FFFFFF00 360deg);
+        }
+        Rectangle {
+            width: disc.width * 0.4; height: self.width;
+            transform-rotation: root.turn;
+            Rectangle {
+                width: 100%; height: 100%; border-radius: self.width / 2; clip: true; background: Theme.accent;
+                Image { width: 100%; height: 100%; source: App.cover; image-fit: cover; }
+            }
+            Rectangle { width: 12px; height: 12px; border-radius: 6px; background: #101012; }
+        }
+        // Turned by hand it moves through the song.
+        hand := TouchArea {
+            mouse-cursor: self.pressed ? grabbing : grab;
+            function angle() -> angle {
+                return atan2((self.mouse-y - self.height / 2) / 1px, (self.mouse-x - self.width / 2) / 1px);
+            }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.held = self.angle(); root.turns = 0;
+                }
+                if (root.turns != 0 && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                    App.turn-record(root.turns, true); root.turns = 0;
+                }
+            }
+            moved => {
+                // The short way round, also across the line where the angle starts over.
+                root.turns += (mod((self.angle() - root.held) / 1deg + 540, 360) - 180) / 360;
+                root.turn += (mod((self.angle() - root.held) / 1deg + 540, 360) - 180) * 1deg;
+                root.held = self.angle();
+                App.turn-record(root.turns, false);
+            }
+        }
+        if App.turned-to != "": Rectangle {
+            width: to.preferred-width + 36px; height: 52px; border-radius: 26px; background: #000000C0;
+            to := Text { text: App.turned-to; font-size: 24px; font-weight: 700; color: white; }
+        }
+    }
+    // The arm swings in from outside the record and moves to its middle as the song plays.
+    arm := Rectangle {
+        width: 24px; height: root.height * 0.62;
+        x: root.width - 40px; y: 0;
+        transform-origin: { x: 12px, y: 12px };
+        transform-rotation: App.playing ? 14deg + App.position * 14deg : 2deg;
+        animate transform-rotation { duration: 500ms; easing: ease-in-out; }
+        Rectangle {
+            x: 10px; y: 12px; width: 4px; height: parent.height - 34px; border-radius: 2px;
+            background: #D5D5DA;
+        }
+        Rectangle {
+            x: 6px; y: parent.height - 30px; width: 12px; height: 28px; border-radius: 3px;
+            background: #2A2A2E;
+        }
+        Rectangle { x: 0; y: 0; width: 24px; height: 24px; border-radius: 12px; background: #B9B9C0; }
+        Rectangle { x: 7px; y: 7px; width: 10px; height: 10px; border-radius: 5px; background: #77777E; }
+    }
+}
+
+component Lyrics inherits Rectangle {
+    clip: true;
+    private property <length> big: root.width > 560px ? 41px : 31px;
+    private property <length> small: root.width > 560px ? 23px : 20px;
+    if App.lyrics.length == 0: Text {
+        x: 12px; width: root.width - 24px; text: App.lyrics-note; color: Deep.second;
+        font-size: 20px; wrap: word-wrap;
+    }
+    scroll := Flickable {
+        x: 0; y: 0; width: root.width; height: root.height;
+        content-height: max(self.height, lines.preferred-height);
+        animate content-y { duration: 420ms; easing: cubic-bezier(0.25, 0.8, 0.3, 1); }
+        lines := VerticalLayout {
+            width: scroll.width;
+            padding-top: root.height * 0.36; padding-bottom: root.height * 0.55;
+            for line[i] in App.lyrics: item := Rectangle {
+                private property <bool> now: App.lyric == i;
+                private property <bool> timed: App.lyric >= 0;
+                private property <int> away: abs(App.lyric - i);
+                private property <length> size: self.now ? root.big : root.small;
+                // Sung word by word: the words are drawn one by one over the line's place.
+                private property <bool> worded: self.now && line.words.length > 0;
+                private property <length> seen: min(self.y + scroll.content-y + self.height / 2, root.height - self.y - scroll.content-y - self.height / 2);
+                opacity: (App.fade-lines && self.timed && !self.now && !App.sharing ? max(0.12, 1 - self.away * 0.17) : 1) * (App.moving-back ? clamp(self.seen / 70px, 0, 1) : 1);
+                animate opacity { duration: App.moving-back ? 0ms : 300ms; }
+                border-radius: Theme.r;
+                background: line.picked ? #FFFFFF38
+                    : touch.has-hover && (self.timed || App.sharing) ? #FFFFFF14
+                    : transparent;
+                height: words.preferred-height;
+                changed now => {
+                    if (self.now) { scroll.content-y = min(0px, (root.height - self.height) * 0.45 - self.y); }
+                }
+                touch := TouchArea { clicked => { App.lyric-clicked(i); } }
+                words := VerticalLayout {
+                    padding-top: 12px; padding-bottom: 12px; padding-left: 14px; padding-right: 14px; spacing: 4px;
+                    // With words of its own, this only holds their place: a layout that wraps
+                    // can't also say how tall it will be here.
+                    Text {
+                        text: line.text == "" ? "♪" : line.text;
+                        wrap: word-wrap; font-family: Theme.wide; font-size: item.size; font-weight: 700;
+                        horizontal-alignment: line.rtl ? right : left;
+                        color: item.worded ? transparent
+                            : item.now || !item.timed ? Deep.ink
+                            : item.away < 2 ? Deep.second
+                            : Deep.third;
+                    }
+                    if App.translating && line.other != "": Text {
+                        text: line.other; wrap: word-wrap; font-size: item.now ? 21px : 16px; font-weight: 600;
+                        horizontal-alignment: line.other-rtl ? right : left;
+                        color: item.now || !item.timed ? Deep.second : Deep.third;
+                    }
+                }
+                if item.worded: FlexboxLayout {
+                    x: 14px; y: 12px; width: item.width - 28px; height: item.height - 24px;
+                    flex-direction: line.rtl ? row-reverse : row;
+                    cross-axis-line-alignment: start; cross-axis-alignment: start;
+                    // A little under a space's width, so it never needs more rows than the text.
+                    spacing-horizontal: item.size * 0.24;
+                    for w in line.words: Rectangle {
+                        private property <float> sung: max(0, min(1, (App.lyric-ms - w.from) / max(1, w.to - w.from)));
+                        width: word.preferred-width; height: word.preferred-height;
+                        word := Text {
+                            x: 0; y: App.word-motion && parent.sung > 0 ? -item.size * 0.07 : 0px;
+                            animate y { duration: 260ms; easing: ease-out; }
+                            text: w.text; font-family: Theme.wide; font-size: item.size; font-weight: 700; wrap: no-wrap;
+                            color: Deep.third;
+                            // The part already sung, from the side the word begins on.
+                            Rectangle {
+                                x: line.rtl ? parent.width - self.width : 0px; y: 0;
+                                width: parent.width * sung; height: parent.height; clip: true;
+                                Text {
+                                    x: line.rtl ? parent.width - self.width : 0px; y: 0;
+                                    width: self.preferred-width; text: w.text; font-family: Theme.wide;
+                                    font-size: item.size; font-weight: 700; color: Deep.ink;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !App.moving-back: Rectangle { y: 0; height: 36px; background: @linear-gradient(180deg, Deep.ground, Deep.ground.with-alpha(0)); }
+    if !App.moving-back: Rectangle {
+        y: parent.height - 36px; height: 36px;
+        background: @linear-gradient(0deg, Deep.ground, Deep.ground.with-alpha(0));
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> label: self.text;
+    in property <string> text;
+    in property <string> d;
+    in property <bool> on;
+    callback clicked();
+    height: 44px; width: root.text == "" ? 44px : row.preferred-width; border-radius: Theme.pill;
+    background: root.on ? Deep.ink : touch.has-hover ? Deep.card.brighter(0.15) : Deep.card;
+    accessible-role: button; accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: root.text == "" ? 13px : 18px; padding-right: root.text == "" ? 13px : 20px; spacing: 9px;
+        if root.d != "": VerticalLayout {
+            alignment: center;
+            Icon { d: root.d; size: 18px; tint: root.on ? Deep.on : Deep.ink; }
+        }
+        if root.text != "": Text {
+            text: root.text; vertical-alignment: center; font-size: 14px; font-weight: 700;
+            color: root.on ? Deep.on : Deep.ink;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Sleep inherits Rectangle {
+    width: chip.width; height: 44px;
+    menu := ContextMenuArea {
+        Menu {
+            if App.sleep-text != "": MenuItem { title: "Turn Off Sleep Timer"; activated => { App.set-sleep(0); } }
+            for m in [15, 30, 45, 60, 90]: MenuItem {
+                title: "Stop in " + m + " minutes";
+                activated => { App.set-sleep(m); }
+            }
+            MenuItem { title: "Stop when this song ends"; activated => { App.set-sleep(-1); } }
+        }
+        chip := Chip {
+            x: 0; d: Icons.moon; label: "Sleep timer"; text: App.sleep-text;
+            on: App.sleep-text != "";
+            clicked => { menu.show({ x: 0px, y: 0px }); }
+        }
+    }
+}
+
+// The cover's colours, blurred and drifting. Slow enough for a few pictures a second.
+component Drift inherits Rectangle {
+    private property <float> t;
+    private property <length> big: max(root.width, root.height) * 1.5;
+    clip: true;
+    Timer {
+        interval: 50ms; running: App.playing && App.player-open;
+        triggered => { root.t += 0.05; }
+    }
+    for turn[i] in [5.0, -7.0]: Image {
+        width: root.big; height: root.big; source: App.backdrop; image-fit: fill; opacity: i == 0 ? 0.75 : 0.4;
+        x: (root.width - root.big) / 2 + root.width * 0.14 * sin((root.t * 11 + i * 130) * 1deg);
+        y: (root.height - root.big) / 2 + root.height * 0.14 * cos((root.t * 9 + i * 70) * 1deg);
+        transform-rotation: mod(root.t * turn + i * 140, 360) * 1deg;
+    }
+}
+
+// The cover's colour over the whole window: the words, or what comes next, beside the cover.
+export component NowPlaying inherits Rectangle {
+    background: Deep.ground;
+    clip: true;
+    private property <bool> pictured: root.width > 700px;
+    private property <length> side: min(800px, root.width * 0.41, root.height * 0.63);
+    private property <length> inner: root.pictured ? root.width - root.side * (App.vinyl ? 1 : 0.875) - (App.vinyl ? 124px : 100px)
+        : root.width - 88px;
+    private property <length> round: min(20px, Theme.r * 1.1);
+    // A row of the queue being dragged, and where it would land.
+    private property <int> drag-from: -1;
+    private property <int> drag-to;
+    private property <int> song: App.current.id;
+    changed song => { root.drag-from = -1; }
+    if App.moving-back: Drift { width: 100%; height: 100%; }
+    TouchArea { scroll-event(e) => { accept } } // nothing behind takes clicks
+
+    HorizontalLayout {
+        y: 34px; width: 100%; height: 44px; alignment: center; spacing: 8px;
+        for t in [{ id: "lyrics", n: "Lyrics" }, { id: "queue", n: "Queue" }, { id: "similar", n: "Similar" }, { id: "info", n: "Song info" }]:
+            Chip { text: t.n; on: App.side-panel == t.id; clicked => { App.side-panel = t.id; App.side-open(); } }
+    }
+
+    VerticalLayout {
+        x: 56px; y: 92px; width: root.inner; spacing: 4px; alignment: start;
+        Text {
+            text: App.current.title; overflow: elide; font-family: Theme.wide; font-size: 26px;
+            font-weight: 700; color: Deep.ink;
+        }
+        Text { text: App.current.artist; overflow: elide; font-size: 15px; color: Deep.second; }
+    }
+
+    Rectangle {
+        x: 42px; y: 162px; width: root.inner + 28px; height: root.height - self.y - 116px;
+        clip: true;
+        if App.side-panel == "lyrics": Lyrics { x: 0; y: 0; width: 100%; height: parent.height - 60px; }
+        if App.side-panel == "lyrics": Flickable {
+            x: 14px; y: parent.height - 44px; width: parent.width - 28px; height: 44px;
+            content-width: max(self.width, tools.preferred-width);
+            tools := HorizontalLayout {
+                spacing: 8px; alignment: start;
+                if App.sharing: Chip {
+                    text: App.share-count == 0 ? "Click the lines to share"
+                        : "Make Picture (" + App.share-count + ")";
+                    on: App.share-count > 0;
+                    clicked => { if (App.share-count > 0) { App.share-make(); } }
+                }
+                if App.sharing: Chip { text: "Cancel"; clicked => { App.share-mode(false); } }
+                if !App.sharing && App.lyrics.length > 0: Chip {
+                    d: Icons.translate;
+                    text: App.translate-note != "" ? App.translate-note
+                        : App.translating ? App.language
+                        : "Translate";
+                    on: App.translating;
+                    clicked => { App.set-translating(!App.translating); }
+                }
+                if !App.sharing && App.lyrics.length > 0: Chip {
+                    d: Icons.share; text: "Share";
+                    clicked => { App.share-mode(true); }
+                }
+                if App.lyric >= 0 && !App.sharing: Chip {
+                    text: "−"; label: "Lyrics later";
+                    clicked => { App.shift-lyrics(-250); }
+                }
+                if App.lyric >= 0 && !App.sharing && App.lyrics-shift != "": Chip {
+                    text: App.lyrics-shift;
+                    clicked => { App.shift-lyrics(0); }
+                }
+                if App.lyric >= 0 && !App.sharing: Chip {
+                    text: "+"; label: "Lyrics earlier";
+                    clicked => { App.shift-lyrics(250); }
+                }
+                if !App.sharing: Chip {
+                    d: Icons.refresh; label: "Look for lyrics again"; on: App.lyrics-looking;
+                    clicked => { App.lyrics-again(); }
+                }
+                if !App.sharing: Chip {
+                    d: Icons.album; label: "Vinyl"; on: App.vinyl;
+                    clicked => { App.set-vinyl(!App.vinyl); }
+                }
+                if !App.sharing: Sleep { }
+            }
+        }
+        if App.side-panel == "queue" && App.queue.length == 0: Text {
+            x: 14px; y: 24px; text: "Nothing after this song."; font-size: 16px; color: Deep.second;
+        }
+        if App.side-panel == "queue" && App.queue.length > 0: ListView {
+            x: 0; y: 14px; width: 100%; height: parent.height - 14px;
+            for s[i] in App.queue: HorizontalLayout {
+                height: 60px; opacity: root.drag-from == i ? 0.4 : 1;
+                Rectangle {
+                    width: 34px;
+                    Icon { d: Icons.grip; size: 18px; tint: grip.has-hover || grip.pressed ? Deep.ink : Deep.third; }
+                    if root.drag-from >= 0 && root.drag-from != root.drag-to && root.drag-to == i: Rectangle {
+                        x: 6px; y: root.drag-from < i ? parent.height - 2px : 0px; width: 320px; height: 3px;
+                        border-radius: 1.5px; background: Deep.ink;
+                    }
+                    grip := TouchArea {
+                        mouse-cursor: self.pressed ? grabbing : grab;
+                        accessible-role: button; accessible-label: "Drag to reorder";
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.drag-from = i; root.drag-to = i;
+                            }
+                            if (e.kind == PointerEventKind.up && root.drag-from == i && root.drag-to != i) {
+                                App.queue-move(i, root.drag-to);
+                            }
+                            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.drag-from = -1; }
+                        }
+                        moved => { root.drag-to = clamp(i + floor(self.mouse-y / 60px), 0, App.queue.length - 1); }
+                    }
+                }
+                SongItem { song: s; night: true; queue-row: i; horizontal-stretch: 1; play => { App.jump(i); } }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        d: Icons.close; size: 16px; night: true; tint: Deep.second;
+                        label: "Remove from queue";
+                        clicked => { App.queue-remove(i); }
+                    }
+                }
+            }
+        }
+        if App.side-panel == "similar" && App.similar.length == 0: Text {
+            x: 14px; y: 24px; width: parent.width - 28px; text: App.similar-note; font-size: 16px;
+            color: Deep.second; wrap: word-wrap;
+        }
+        if App.side-panel == "similar" && App.similar.length > 0: ListView {
+            x: 0; y: 14px; width: 100%; height: parent.height - 14px;
+            for s[i] in App.similar: HorizontalLayout {
+                height: 60px;
+                SongItem { song: s; night: true; queue-row: 0; play => { App.play-similar(i); } }
+            }
+        }
+        if App.side-panel == "info": Flickable {
+            x: 14px; y: 24px; width: parent.width - 28px; height: parent.height - 24px;
+            content-height: max(self.height, facts.preferred-height);
+            facts := VerticalLayout {
+                alignment: start; spacing: 14px;
+                for f in App.now-facts: HorizontalLayout {
+                    spacing: 14px;
+                    Text { text: f.name; width: 120px; font-size: 15px; color: Deep.second; }
+                    Text {
+                        text: f.value; font-size: 15px; font-weight: 600; color: Deep.ink;
+                        wrap: word-wrap; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.pictured && !App.vinyl: Rectangle {
+        x: root.width - root.side * 0.875;
+        y: max(84px + root.side * 0.05, (root.height - 128px - self.height) / 2 + 20px);
+        width: root.side; height: root.side;
+        transform-rotation: 6deg;
+        border-radius: Theme.big; background: Deep.card;
+        drop-shadow-blur: 70px; drop-shadow-color: #00000070; drop-shadow-offset-y: 26px;
+        Icon { d: Icons.note; tint: Deep.third; size: 120px; }
+        Rectangle {
+            border-radius: parent.border-radius; clip: true;
+            Image {
+                width: 100%; height: 100%; source: App.clip.width > 0 ? App.clip : App.cover;
+                image-fit: cover; image-rendering: smooth;
+            }
+        }
+    }
+    if root.pictured && App.vinyl: Vinyl {
+        x: root.width - root.side - 24px;
+        y: max(84px + root.side * 0.05, (root.height - 128px - self.height) / 2 + 20px);
+        width: root.side; height: root.side;
+    }
+
+    HorizontalLayout {
+        x: 40px; y: root.height - 96px; width: root.width - 80px; height: 64px; spacing: 8px;
+        Rectangle {
+            width: 58px; border-radius: root.round; background: Deep.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.down;
+                label: "Close player"; tint: Deep.ink; over: #FFFFFF1F;
+                clicked => { App.player-open = false; }
+            }
+        }
+        Seek {
+            horizontal-stretch: 1; min-width: 100px; preferred-width: 0; border-radius: root.round;
+            pad: 20px; base: Deep.card; fill: Deep.ink; ink: Deep.ink; lit: Deep.on;
+            middle: App.quality;
+        }
+        Rectangle {
+            width: 58px; border-radius: root.round; background: Deep.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.shuffle;
+                label: "Shuffle"; tint: App.shuffle ? Deep.ink : Deep.third; over: #FFFFFF1F;
+                clicked => { App.toggle-shuffle(); }
+            }
+        }
+        Rectangle {
+            width: 188px; border-radius: root.round; background: Deep.ink;
+            Playing {
+                x: 10px; width: 168px; height: 100%; each: 56px; tint: Deep.on; over: #00000014;
+                round: root.round;
+            }
+        }
+        Rectangle {
+            width: 58px; border-radius: root.round; background: Deep.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round; d: Icons.repeat;
+                label: "Repeat"; one: App.repeat == 2; tint: App.repeat > 0 ? Deep.ink : Deep.third;
+                over: #FFFFFF1F;
+                clicked => { App.toggle-repeat(); }
+            }
+        }
+        Rectangle {
+            width: 58px; border-radius: root.round; background: Deep.card;
+            Block {
+                width: 100%; height: 100%; border-radius: root.round;
+                d: App.current.liked ? Icons.star : Icons.star-line; label: "Like"; tint: Deep.ink;
+                over: #FFFFFF1F;
+                clicked => { App.like(App.current.id); }
+            }
+        }
+        Rectangle {
+            width: 58px; border-radius: root.round; background: Deep.card;
+            VolumeBlock {
+                width: 100%; height: 100%; border-radius: root.round; tint: Deep.ink;
+                over: #FFFFFF1F; base: Deep.card; fill: Deep.ink;
+            }
+        }
+    }
+}

@@ -1,0 +1,488 @@
+// Settings: its first page, sound, backups, storage and About.
+import { App } from "state.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Bar, Icon, Pill, Toggle } from "parts.slint";
+import { Group, GroupTitle, Note, Page, Row } from "settings_parts.slint";
+import { AddonsPage, ImportPage, SpotifyPage, TelegramPage, YouTubePage } from "settings_accounts.slint";
+import { LyricsPage, PlayerPage, ThemesPage } from "settings_look.slint";
+import { ListView } from "std-widgets.slint";
+
+component Main inherits Page {
+    HorizontalLayout {
+        spacing: 14px;
+        for tile in [
+            { id: "offline", name: "Offline Mode", d: Icons.offline, on: App.offline, state: App.offline ? "On" : "Off" },
+            { id: "sound", name: "Equalizer", d: Icons.sliders, on: App.eq-on, state: App.eq-on ? App.eq-preset : "Off" },
+            { id: "autoplay", name: "Autoplay", d: Icons.wave, on: App.autoplay, state: App.autoplay ? "On" : "Off" },
+        ]: Rectangle {
+            height: 104px; border-radius: Theme.r; horizontal-stretch: 1;
+            background: tile.on ? Theme.accent : Theme.field;
+            animate background { duration: 160ms; }
+            accessible-role: button; accessible-label: tile.name;
+            TouchArea { mouse-cursor: pointer; clicked => {
+                if (tile.id == "offline") { App.set-offline(!App.offline); } else if (tile.id == "sound") { App.set-eq(!App.eq-on); } else { App.set-autoplay(!App.autoplay); }
+            } }
+            VerticalLayout {
+                padding: 16px; spacing: 2px;
+                HorizontalLayout { alignment: start; Icon { d: tile.d; tint: tile.on ? Theme.on : Theme.ink; } }
+                Rectangle { }
+                Text { text: tile.name; font-size: 14px; font-weight: 600; color: tile.on ? Theme.on : Theme.ink; }
+                Text { text: tile.state; font-size: 12px; color: tile.on ? Theme.on : Theme.second; }
+            }
+        }
+    }
+    if App.update-version != "": Group {
+        pad: 4px;
+        Row {
+            d: Icons.download; hue: 2; text: "TeleMusic " + App.update-version + " is out";
+            note: "You have " + App.version; last: true;
+            Pill { text: "Update..."; on: true; clicked => { App.dialog = "update"; } }
+        }
+    }
+    GroupTitle { text: "MUSIC"; }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.send; hue: 7; text: "Telegram"; link: true;
+            value: App.tg-state == "ready" ? "Connected" : App.tg-state == "connecting" ? "Connecting..." : "Connect";
+            clicked => { App.go("settings/telegram"); }
+        }
+        Row {
+            d: Icons.play; hue: 1; text: "YouTube Music"; link: true;
+            value: App.yt-state == "in" ? App.yt-name : App.yt-state == "waiting" ? "Signing in..." : "Sign in";
+            clicked => { App.go("settings/youtube"); }
+        }
+        Row {
+            d: Icons.link; hue: 5; text: "Import Playlists";
+            note: "From Spotify or YouTube, by link"; link: true;
+            clicked => { App.go("settings/import"); }
+        }
+        Row {
+            d: Icons.person; hue: 2; text: "Spotify";
+            note: "Your liked songs and private playlists"; link: true;
+            value: App.sp-state == "in" ? App.sp-name : "";
+            clicked => { App.go("settings/spotify"); }
+        }
+        Row {
+            d: Icons.puzzle; hue: 0; text: "Addons";
+            note: "Better quality and lyrics from servers you add"; link: true;
+            value: App.addons.length == 0 ? "" : App.addons.length;
+            clicked => { App.go("settings/addons"); }
+        }
+        Row {
+            d: Icons.folder; hue: 3; text: "Files on This PC";
+            note: "Add a folder of songs. The files stay where they are."; last: true;
+            Pill { text: "Add Folder"; clicked => { App.add-folder(); } }
+        }
+    }
+    GroupTitle { text: "LOOK AND PLAYBACK"; }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.palette; hue: 6; text: "Themes"; link: true; value: App.theme-name;
+            clicked => { App.go("settings/appearance"); }
+        }
+        Row {
+            d: Icons.album; hue: 0; text: "Player"; link: true;
+            value: App.vinyl ? "Vinyl" : "Classic";
+            clicked => { App.go("settings/player"); }
+        }
+        Row {
+            d: Icons.lyrics; hue: 3; text: "Lyrics"; link: true; value: App.language;
+            clicked => { App.go("settings/lyrics"); }
+        }
+        Row {
+            d: Icons.sliders; hue: 2; text: "Equalizer"; link: true;
+            value: App.eq-on ? App.eq-preset : "Off";
+            clicked => { App.go("settings/equalizer"); }
+        }
+        Row {
+            d: Icons.wave; hue: 1; text: "Audio";
+            note: "Crossfade, volume normalization, signal path"; link: true; last: true;
+            clicked => { App.go("settings/audio"); }
+        }
+    }
+    GroupTitle { text: "LIBRARY AND DATA"; }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.cloud; hue: 7; text: "Backup"; note: "Works with the phone app's backups";
+            link: true;
+            clicked => { App.go("settings/backup"); }
+        }
+        Row {
+            d: Icons.disk; hue: 5; text: "Storage"; link: true; value: App.cache-size;
+            clicked => { App.go("settings/storage"); }
+        }
+        Row {
+            d: Icons.link; hue: 1; text: "Connection"; note: "DNS, for networks that block or slow YouTube";
+            link: true; value: App.dns;
+            clicked => { App.go("settings/connection"); }
+        }
+        Row {
+            d: Icons.info; hue: 6; text: "About"; link: true; last: true; value: App.version;
+            clicked => { App.go("settings/about"); }
+        }
+    }
+}
+
+component Band inherits Rectangle {
+    in property <float> gain;
+    in property <string> name;
+    callback moved(float);
+    private property <length> room: self.height - 44px;
+    private property <length> knob: 22px + (1 - (root.gain + 12) / 24) * root.room - 11px;
+    horizontal-stretch: 1; min-width: 30px;
+    accessible-role: slider; accessible-label: root.name + " Hz"; accessible-value: root.gain;
+    function at(y: length) -> float { return clamp(round((1 - (y - 22px) / root.room) * 48) / 2 - 12, -12, 12); }
+    Text {
+        y: 0; text: round(root.gain * 10) / 10; font-size: 11px;
+        color: touch.has-hover ? Theme.ink : Theme.third;
+    }
+    Rectangle { y: 22px; width: 5px; height: root.room; border-radius: 3px; background: Theme.track; }
+    Rectangle {
+        y: min(root.knob + 11px, 22px + root.room / 2); width: 5px;
+        height: abs(root.knob + 11px - 22px - root.room / 2); background: Theme.accent;
+    }
+    Rectangle {
+        y: root.knob; width: 22px; height: 22px; border-radius: 11px; background: white;
+        drop-shadow-blur: 8px; drop-shadow-color: #00000070;
+    }
+    Text { y: parent.height - 16px; text: root.name; font-size: 12px; color: Theme.second; }
+    touch := TouchArea {
+        mouse-cursor: ns-resize;
+        moved => { root.moved(root.at(self.mouse-y)); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.moved(root.at(self.mouse-y));
+            }
+        }
+        double-clicked => { root.moved(0); }
+        scroll-event(e) => { root.moved(clamp(root.gain + (e.delta-y > 0 ? 0.5 : -0.5), -12, 12)); accept }
+    }
+}
+
+component EqualizerPage inherits Page {
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.sliders; text: "Equalizer"; note: App.eq-output == "" ? (App.eq-on ? App.eq-preset : "Off") : "For " + App.eq-output;
+            last: true;
+            Toggle { label: "Equalizer"; on: App.eq-on; toggled(v) => { App.set-eq(v); } }
+        }
+    }
+    HorizontalLayout {
+        alignment: start; spacing: 8px;
+        for p in ["Flat", "Bass", "Vocal", "Treble", "Loud"]: Pill {
+            text: p; on: App.eq-preset == p;
+            clicked => { App.set-preset(p); }
+        }
+        if App.eq-preset == "Custom": Pill { text: "Custom"; on: true; }
+    }
+    Group {
+        Rectangle {
+            height: 270px; opacity: App.eq-on ? 1 : 0.45;
+            HorizontalLayout {
+                for name[i] in ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: Band {
+                    name: name; gain: App.eq-gains[i];
+                    moved(v) => { App.set-band(i, v); }
+                }
+            }
+        }
+    }
+    Note {
+        text: "Drag a band, or turn the mouse wheel over it. Double-click puts it back to 0. What you raise is taken off the overall level, so the music never distorts. Each sound device keeps settings of its own: change to your headphones and theirs come back.";
+    }
+}
+
+component AudioPage inherits Page {
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.download; hue: 2; text: "YouTube Quality";
+            note: App.yt-quality == "Low" ? "48 kbps: a third of the data, and a duller sound"
+                : App.yt-quality == "High" ? "256 kbps with a YouTube Premium account signed in, or else 128. Songs take longer to start."
+                : "128 kbps, the best without YouTube Premium";
+            last: true;
+            HorizontalLayout {
+                spacing: 6px;
+                for q in ["Low", "Normal", "High"]: Pill {
+                    text: q; on: App.yt-quality == q;
+                    clicked => { App.set-yt-quality(q); }
+                }
+            }
+        }
+    }
+    Group {
+        pad: 4px;
+        Row {
+            d: Icons.shuffle; hue: 1; text: "Crossfade";
+            note: "The end of a song blends into the next";
+            value: App.crossfade == 0 ? "Off" : App.crossfade + " s";
+            Bar {
+                width: 190px; label: "Crossfade"; live: true; value: App.crossfade / 12;
+                moved(v) => { App.set-crossfade(round(v * 12)); }
+            }
+        }
+        if App.crossfade > 0: Row {
+            d: Icons.album; hue: 0; text: "Keep Albums Together";
+            note: "No crossfade between songs that follow each other on one album";
+            Toggle {
+                label: "Keep albums together"; on: App.crossfade-albums;
+                toggled(v) => { App.set-crossfade-albums(v); }
+            }
+        }
+        if App.crossfade > 0: Row {
+            d: Icons.next; hue: 5; text: "Fade When Skipping";
+            note: "A short one, when you go to another song yourself";
+            Toggle {
+                label: "Fade when skipping"; on: App.crossfade-skips;
+                toggled(v) => { App.set-crossfade-skips(v); }
+            }
+        }
+        Row {
+            d: Icons.volume; hue: 3; text: "Volume Normalization";
+            note: "Similar volume for every song. A song is measured the first time you play it.";
+            Toggle { label: "Volume normalization"; on: App.normalize; toggled(v) => { App.set-normalize(v); } }
+        }
+        Row {
+            d: Icons.sliders; hue: 6; text: "Bit-Perfect Output";
+            note: "The sound device plays the song's own samples, and nothing else"; last: true;
+            Toggle { label: "Bit-perfect output"; on: App.exact; toggled(v) => { App.set-exact(v); } }
+        }
+    }
+    if App.exact: Note {
+        text: "Other programs are silent while a song plays. The equalizer, normalization and crossfade don't apply, and the volume must be at 100%: turn it down on your headphones or amplifier first.";
+    }
+    GroupTitle { text: "SIGNAL PATH"; }
+    Group {
+        if App.signal.length == 0: Note { text: "Play a song to see what happens to its sound."; }
+        for f[i] in App.signal: HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                width: 12px; height: 34px;
+                if i < App.signal.length - 1: Rectangle {
+                    y: 17px; width: 2px; height: 46px; background: Theme.track;
+                }
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; }
+            }
+            Text {
+                text: f.name; width: 130px; font-size: 14px; font-weight: 600; color: Theme.ink;
+                vertical-alignment: center;
+            }
+            Text {
+                text: f.value; horizontal-stretch: 1; overflow: elide; font-size: 13px;
+                color: Theme.second; vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component BackupPage inherits Page {
+    private property <bool> choosing;
+    Group {
+        title: "On Telegram";
+        if App.tg-state != "ready": Note {
+            text: "Sign in to Telegram, on the Telegram page, to keep backups there.";
+        }
+        if App.tg-state == "ready": VerticalLayout {
+            spacing: 12px;
+            Note {
+                text: "Goes to " + App.backup-place + ", where the newest three are kept. The phone app finds the same ones.";
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 8px;
+                Pill {
+                    text: "Back Up Now"; d: Icons.cloud; on: true; enabled: !App.backup-busy;
+                    clicked => { App.backup-to-telegram(); }
+                }
+                Pill { text: "Find Backups"; enabled: !App.backup-busy; clicked => { App.find-backups(); } }
+                Pill {
+                    text: "Change Chat...";
+                    clicked => {
+                        root.choosing = !root.choosing;
+                        if (root.choosing && App.chats.length == 0) { App.load-chats(); }
+                    }
+                }
+            }
+            if root.choosing && App.chats.length == 0: Note {
+                text: App.tg-error == "" ? "Loading your chats..." : App.tg-error;
+            }
+            // Rows that aren't a place for backups take no room.
+            if root.choosing && App.chats.length > 0: ListView {
+                height: 240px;
+                for c in App.chats: Rectangle {
+                    private property <bool> fits: c.kind == "Saved" || c.kind == "Channel";
+                    height: self.fits ? 44px : 0px; clip: true;
+                    if fits: HorizontalLayout {
+                        padding-right: 14px; spacing: 12px;
+                        Text {
+                            text: c.title; horizontal-stretch: 1; min-width: 0; overflow: elide;
+                            vertical-alignment: center; font-size: 14px; color: Theme.ink;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Pill { text: "Use"; clicked => { root.choosing = false; App.set-backup-place(c); } }
+                        }
+                    }
+                }
+            }
+            for b in App.tg-backups: HorizontalLayout {
+                height: 40px;
+                Text {
+                    text: b.name; horizontal-stretch: 1; vertical-alignment: center;
+                    font-size: 14px; color: Theme.ink;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        text: "Restore"; enabled: !App.backup-busy;
+                        clicked => { App.restore-from-telegram(b.value); }
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        title: "In a File";
+        Note {
+            text: "Saves your songs' info, likes, playlists and lyrics in one file. The music itself isn't in it. The phone app opens the same file.";
+        }
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Save a Backup..."; d: Icons.cloud; on: true; clicked => { App.backup(); } }
+        }
+    }
+    Group {
+        title: "Restore";
+        Note {
+            text: "Opens a backup from this app or the phone app. It adds to your library and never removes anything.";
+        }
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Open a Backup..."; d: Icons.folder; clicked => { App.restore(); } }
+        }
+    }
+    if App.backup-text != "": Note { text: App.backup-text; }
+}
+
+component StoragePage inherits Page {
+    Group {
+        title: "Songs kept after playing";
+        Note { text: App.cache-size + " used. The oldest are cleared past the limit. Your downloads don't count."; }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            for g in [1, 2, 5, 10]: Pill {
+                text: g + " GB"; on: App.cache-limit == g;
+                clicked => { App.set-cache-limit(g); }
+            }
+        }
+        HorizontalLayout { alignment: start; Pill { text: "Clear Kept Songs"; clicked => { App.clear-cache(); } } }
+    }
+    Group {
+        title: "Downloads";
+        Note { text: App.downloads-folder; }
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Change Folder..."; d: Icons.folder; clicked => { App.pick-downloads-folder(); } }
+        }
+    }
+}
+
+component ConnectionPage inherits Page {
+    Group {
+        title: "DNS";
+        Note {
+            text: "Finds the addresses of YouTube, covers and lyrics. If your network blocks them or answers slowly, let one of these services find them instead. It's asked over an encrypted connection, and Windows takes over when it doesn't answer.";
+        }
+        HorizontalLayout {
+            alignment: start; spacing: 8px;
+            for n in App.dns-names: Pill { text: n; on: App.dns == n; clicked => { App.set-dns(n); } }
+        }
+        Note {
+            text: "The service sees the names of the sites TeleMusic opens, not what you play. Telegram isn't affected: for that, use a proxy on the Telegram page.";
+        }
+    }
+}
+
+component AboutPage inherits Page {
+    Group {
+        HorizontalLayout {
+            spacing: 18px;
+            Rectangle {
+                width: 72px; height: 72px; border-radius: 18px; clip: true;
+                Image { width: 100%; height: 100%; source: @image-url("../assets/icon.png"); }
+            }
+            VerticalLayout {
+                alignment: center; spacing: 4px; horizontal-stretch: 1;
+                Text { text: "TeleMusic for PC"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                Note { text: "Version " + App.version + " · GPL-3.0-only"; }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Pill {
+                text: "Project Page"; d: Icons.link;
+                clicked => { App.open-link("https://github.com/abn3li/TeleMusic-PC"); }
+            }
+        }
+    }
+    Group {
+        pad: 4px;
+        Row { d: Icons.download; hue: 2; text: "Look for Updates"; note: App.update-version != "" ? "TeleMusic " + App.update-version + " is out" : "Once a day, on GitHub"; last: true;
+            HorizontalLayout { spacing: 10px;
+                if App.update-version != "": Pill {
+                    text: "Update..."; on: true;
+                    clicked => { App.dialog = "update"; }
+                }
+                if App.update-version == "" && App.updates: Pill {
+                    text: App.update-state == "looking" ? "Looking..." : "Look Now";
+                    enabled: App.update-state == "";
+                    clicked => { App.update-look(); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle { label: "Look for updates"; on: App.updates; toggled(v) => { App.set-updates(v); } }
+                }
+            }
+        }
+    }
+    Group {
+        title: "Thanks";
+        Note {
+            text: "The look takes ideas from YesPlayMusic by qier222: a page in its cover's colours, a floating bar and large lyrics.";
+        }
+        Note {
+            text: "YouTube songs are found by yt-dlp, with QuickJS. TeleMusic downloads both from their own projects and keeps yt-dlp up to date.";
+        }
+        Note {
+            text: "Titles and text are set in Archivo by Omnibus-Type, under the SIL Open Font License. The themes come from these open source projects: Catppuccin, Nord by Sven Greb, Gruvbox by Pavel Pertsev, Dracula by Zeno Rocha, Rosé Pine, Everforest by sainnhe and Kanagawa by Tommaso Laurenzi, under the MIT License, and Tokyo Night by Folke Lemaitre, under the Apache License 2.0. Arabic is set in Noto Sans Arabic by the Noto Project, under the SIL Open Font License.";
+        }
+    }
+    Group {
+        title: "Keys";
+        for k in [["Space", "Play or pause"], ["Left, Right", "Back or forward 5 seconds"], ["Ctrl + Left, Right", "Previous or next song"], ["Ctrl + Up, Down", "Volume"], ["Ctrl + K", "Search"], ["Ctrl + click", "Select songs"], ["Esc", "Close or go back"]]: HorizontalLayout {
+            Text { text: k[0]; width: 170px; font-size: 13px; font-weight: 600; color: Theme.ink; }
+            Text { text: k[1]; font-size: 13px; color: Theme.second; }
+        }
+    }
+}
+
+export component Settings inherits Rectangle {
+    if App.section == "": Main { width: 100%; height: 100%; }
+    if App.section == "telegram": TelegramPage { width: 100%; height: 100%; }
+    if App.section == "youtube": YouTubePage { width: 100%; height: 100%; }
+    if App.section == "addons": AddonsPage { width: 100%; height: 100%; }
+    if App.section == "spotify": SpotifyPage { width: 100%; height: 100%; }
+    if App.section == "import": ImportPage { width: 100%; height: 100%; }
+    if App.section == "appearance": ThemesPage { width: 100%; height: 100%; }
+    if App.section == "player": PlayerPage { width: 100%; height: 100%; }
+    if App.section == "lyrics": LyricsPage { width: 100%; height: 100%; }
+    if App.section == "equalizer": EqualizerPage { width: 100%; height: 100%; }
+    if App.section == "audio": AudioPage { width: 100%; height: 100%; }
+    if App.section == "backup": BackupPage { width: 100%; height: 100%; }
+    if App.section == "storage": StoragePage { width: 100%; height: 100%; }
+    if App.section == "connection": ConnectionPage { width: 100%; height: 100%; }
+    if App.section == "about": AboutPage { width: 100%; height: 100%; }
+}

@@ -1,0 +1,8 @@
+/target
+/dist
+# Never the user's own data
+*.db
+*.db-wal
+*.db-shm
+*.bin
+crash.txt

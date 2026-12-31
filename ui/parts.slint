@@ -1,0 +1,492 @@
+// Pieces used all over: buttons, covers, fields, headings, a song's row and an album's card.
+import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
+import { Deep, Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export component Icon inherits Rectangle {
+    in property <string> d;
+    in property <brush> tint: Theme.ink;
+    in property <length> size: 22px;
+    in property <float> weight: 1.9;
+    width: size; height: size;
+    Path {
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: root.d;
+        fill: Icons.solid(root.d) ? root.tint : transparent;
+        stroke: root.d == Icons.note ? transparent : root.tint; stroke-width: root.size * root.weight / 24;
+        stroke-line-cap: round; stroke-line-join: round;
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> d;
+    in property <brush> tint: Theme.ink;
+    in property <length> size: 22px;
+    in property <string> label;
+    in property <bool> night;                // on the player's dark backdrop
+    out property <bool> over: touch.has-hover;
+    callback clicked();
+    width: root.size + 16px; height: self.width;
+    border-radius: self.width / 2;
+    background: touch.has-hover ? (root.night ? #FFFFFF1F : Theme.hover) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon { d: root.d; tint: root.tint; size: root.size; opacity: touch.pressed ? 0.6 : 1; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A round button with a ground of its own.
+export component Round inherits Rectangle {
+    in property <string> d;
+    in property <string> label;
+    in property <length> size: 44px;
+    in property <bool> enabled: true;
+    in property <color> base: Theme.card;
+    in property <color> over: Theme.raised;
+    in property <brush> tint: Theme.ink;
+    callback clicked();
+    width: root.size; height: root.size; border-radius: min(root.size / 2, Theme.pill * (root.size / 44px));
+    background: touch.has-hover ? root.over : root.base;
+    opacity: !root.enabled ? 0.4 : touch.pressed ? 0.7 : 1;
+    accessible-role: button; accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon { d: root.d; tint: root.tint; size: 19px; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> d;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked();
+    in property <bool> night;                // on a cover's colour
+    height: 40px;
+    width: row.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.pill;
+    background: root.on ? (root.night ? white : Theme.ink)
+        : root.night ? (touch.has-hover ? #00000080 : #00000059)
+        : touch.has-hover ? Theme.lifted
+        : Theme.raised;
+    private property <color> tint: root.on ? (root.night ? #17171b : Theme.ground) : root.night ? white : Theme.ink;
+    opacity: !root.enabled ? 0.4 : touch.pressed ? 0.7 : 1;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: root.d == "" ? 18px : 16px; padding-right: root.d == "" ? 18px : 20px; spacing: 8px;
+        alignment: center;
+        if root.d != "": VerticalLayout { alignment: center; Icon { d: root.d; size: 17px; tint: root.tint; } }
+        Text { text: root.text; vertical-alignment: center; font-size: 14px; font-weight: 700; color: root.tint; }
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Cover inherits Rectangle {
+    in property <string> art;
+    in property <int> pixels: 96;
+    in property <string> icon;
+    private property <color> hue: Theme.hues[root.icon == "songs" ? 0 : root.icon == "liked" ? 2 : root.icon == "telegram" ? 7 : root.icon == "downloads" ? 5 : root.icon == "recent" ? 3 : 6];
+    border-radius: Theme.s;
+    clip: true;
+    background: Theme.raised;
+    if root.icon == "": Icon { d: Icons.note; tint: Theme.third; size: root.width * 0.42; }
+    if root.icon != "": Rectangle {
+        background: @linear-gradient(145deg, root.hue.with-alpha(0.45), root.hue.with-alpha(0.14));
+        Icon {
+            d: root.icon == "songs" ? Icons.note
+                : root.icon == "liked" ? Icons.star
+                : root.icon == "telegram" ? Icons.send
+                : root.icon == "downloads" ? Icons.download
+                : root.icon == "recent" ? Icons.clock
+                : Icons.list;
+            tint: root.hue; size: root.width * 0.4;
+        }
+    }
+    if root.art != "": Image {
+        width: 100%; height: 100%;
+        source: App.art(root.art, root.pixels, App.art-version);
+        image-fit: cover;
+    }
+}
+
+// A bar to drag: seek, volume.
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <length> thickness: 5px;
+    in property <bool> live;                 // report while dragging, not only at the end
+    in property <string> label;
+    in property <bool> night;
+    in property <color> fill: root.night ? #FFFFFFE6 : Theme.act;
+    callback moved(float);
+    private property <float> drag;
+    private property <float> shown: touch.pressed ? root.drag : root.value;
+    height: 20px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.shown * 100);
+    function at(x: length) -> float { return clamp(x / root.width, 0, 1); }
+    Rectangle {
+        width: 100%; height: touch.has-hover || touch.pressed ? root.thickness + 3px : root.thickness;
+        border-radius: self.height / 2;
+        background: root.night ? #FFFFFF38 : Theme.track;
+        clip: true;
+        animate height { duration: 120ms; }
+        Rectangle { x: 0; width: parent.width * root.shown; height: 100%; background: root.fill; }
+    }
+    if touch.has-hover || touch.pressed: Rectangle {
+        x: root.width * root.shown - 7px; width: 14px; height: 14px; border-radius: 7px; background: white;
+        drop-shadow-blur: 6px; drop-shadow-color: #00000060;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag = root.at(self.mouse-x);
+                if (root.live) { root.moved(root.drag); }
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { root.moved(root.drag); }
+        }
+        moved => {
+            root.drag = root.at(self.mouse-x);
+            if (root.live) { root.moved(root.drag); }
+        }
+    }
+}
+
+// Three bars that move while the song plays.
+export component PlayingBars inherits Rectangle {
+    in property <bool> moving;
+    in property <brush> tint: white;
+    private property <float> t: root.moving ? animation-tick() / 1s : 0;
+    width: 18px; height: 16px;
+    for speed[i] in [7.1, 9.3, 5.7]: Rectangle {
+        x: i * 7px; width: 4px; border-radius: 2px; background: root.tint;
+        height: root.moving ? 5px + 11px * abs(sin(root.t * speed * 1rad + i * 1rad)) : 5px;
+        y: parent.height - self.height;
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 46px; height: 27px; border-radius: 14px;
+    background: root.on ? Theme.accent : Theme.lifted;
+    animate background { duration: 160ms; }
+    accessible-role: switch; accessible-label: root.label; accessible-checked: root.on;
+    accessible-action-default => { root.toggled(!root.on); }
+    Rectangle {
+        x: root.on ? 21px : 2px; y: 2px; width: 23px; height: 23px; border-radius: 12px; background: white;
+        drop-shadow-blur: 4px; drop-shadow-color: #00000040;
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.on); } }
+}
+
+export component Field inherits Rectangle {
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in property <string> d;
+    in-out property <string> text <=> input.text;
+    callback accepted(string);
+    height: 46px; border-radius: min(16px, Theme.r); background: Theme.card;
+    border-width: input.has-focus ? 1.5px : 0px; border-color: Theme.accent;
+    public function take-focus() { input.focus(); }
+    clip: true;
+    if root.d != "": Icon { x: 13px; d: root.d; tint: Theme.third; size: 20px; }
+    input := TextInput {
+        x: root.d != "" ? 42px : 14px; width: parent.width - self.x - 14px; height: 100%;
+        vertical-alignment: center; font-size: 14px; color: Theme.ink; single-line: true;
+        input-type: root.input-type;
+        selection-background-color: Theme.accent; selection-foreground-color: Theme.on;
+        accessible-label: root.placeholder;
+        accepted => { root.accepted(self.text); }
+    }
+    if input.text == "": Text {
+        x: input.x; width: input.width; overflow: elide; text: root.placeholder; color: Theme.third;
+        font-size: 14px;
+    }
+}
+
+export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact }
+
+export component Title inherits Text {
+    font-family: Theme.wide; font-size: 38px; font-weight: 700; color: Theme.ink; overflow: elide;
+}
+
+export component Heading inherits Text {
+    font-family: Theme.wide; font-size: 21px; font-weight: 700; color: Theme.ink; overflow: elide;
+    vertical-alignment: center;
+}
+
+// One line in the wide font. A long name gets smaller letters before it loses any.
+export component FittedText inherits Rectangle {
+    in property <string> text;
+    in property <length> largest;
+    in property <length> smallest;
+    in property <color> ink;
+    preferred-height: shown.preferred-height;
+    // The same words at the largest size, only to know how wide they are.
+    measure := Text {
+        visible: false; text: root.text; font-family: Theme.wide; font-size: root.largest;
+        font-weight: 700;
+    }
+    shown := Text {
+        width: 100%; height: 100%; text: root.text; overflow: elide; vertical-alignment: center; color: root.ink;
+        font-family: Theme.wide; font-weight: 700;
+        // Whole pixels, so that dragging the window's edge doesn't draw every letter at a hundred sizes.
+        font-size: clamp(floor(root.largest / 1px * (root.width / max(1px, measure.preferred-width))) * 1px, root.smallest, root.largest);
+    }
+}
+
+export component SongItem inherits Rectangle {
+    in property <SongRow> song;
+    in property <bool> show-album;
+    in property <bool> night;
+    in property <bool> compact;              // no star or time, for narrow places
+    in property <int> queue-row: -1;
+    in property <int> number;                // in place of the cover
+    in property <string> known;              // the artist the page already names
+    callback play();
+    private property <bool> hover: touch.has-hover || over.has-hover || root.on-star || more.over;
+    private property <bool> on-star;
+    private property <bool> now: App.current.id == root.song.id && root.song.id != 0;
+    private property <color> ink: root.night ? white : Theme.ink;
+    private property <color> second: root.night ? #FFFFFFA6 : Theme.second;
+    private property <color> third: root.night ? #FFFFFF73 : Theme.third;
+    height: root.number > 0 ? 52px : 60px;
+    border-radius: root.number > 0 ? Theme.s * 1.25 : Theme.s;
+    background: root.song.selected ? Theme.accent.with-alpha(0.22)
+        : root.now ? (root.night ? #FFFFFF1C : Theme.card)
+        : root.hover ? (root.night ? #FFFFFF17 : Theme.hover)
+        : transparent;
+    accessible-role: list-item;
+    accessible-label: root.song.title + ", " + root.song.artist;
+    accessible-action-default => { root.play(); }
+
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem { title: "Play Next"; activated => { App.play-next(root.song.id); } }
+            MenuItem { title: "Start Radio"; activated => { App.radio(root.song.id); } }
+            MenuItem {
+                title: root.song.liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+                activated => { App.like(root.song.id); }
+            }
+            Menu {
+                title: "Add to Playlist";
+                MenuItem {
+                    title: "New Playlist...";
+                    activated => { App.dialog-song = root.song.id; App.dialog = "playlist"; }
+                }
+                for p in App.playlists: MenuItem {
+                    title: p.name;
+                    activated => { App.add-to-playlist(p.id, root.song.id); }
+                }
+            }
+            if App.yt-state == "in": Menu {
+                title: "Add to YouTube Playlist";
+                MenuItem {
+                    title: "New Playlist...";
+                    activated => { App.dialog-song = root.song.id; App.dialog = "yt-playlist"; }
+                }
+                for p in App.yt-playlists: MenuItem {
+                    title: p.name;
+                    activated => { App.yt-add(p.id, root.song.id); }
+                }
+            }
+            if App.yt-own && App.page == "list" && root.queue-row < 0: MenuItem {
+                title: "Remove from This Playlist";
+                activated => { App.yt-take-out(root.song.id); }
+            }
+            if root.queue-row > 0: MenuItem { title: "Move Up"; activated => { App.queue-up(root.queue-row); } }
+            MenuSeparator { }
+            if root.song.artist != "": MenuItem {
+                title: "Go to Artist";
+                activated => { App.open-artist(root.song.id); }
+            }
+            if root.song.album != "": MenuItem {
+                title: "Go to Album";
+                activated => { App.open-album(root.song.id); }
+            }
+            MenuItem { title: "Edit Info..."; activated => { App.edit-open(root.song.id); } }
+            MenuItem { title: "Song Info"; activated => { App.info-open(root.song.id); } }
+            MenuSeparator { }
+            if App.page == "list" && root.queue-row < 0: MenuItem {
+                title: root.song.selected ? "Deselect" : "Select";
+                activated => { App.select(root.song.id); }
+            }
+            if root.song.source != "file": MenuItem {
+                title: root.song.downloaded ? "Delete Download" : "Download";
+                activated => { App.download(root.song.id); }
+            }
+            if root.song.source != "file": MenuItem {
+                title: "Save a Copy...";
+                activated => { App.save-copy(root.song.id); }
+            }
+            if root.song.source == "file" || root.song.downloaded: MenuItem {
+                title: "Copy File";
+                activated => { App.copy-file(root.song.id); }
+            }
+            if root.song.source == "file" || root.song.downloaded: MenuItem {
+                title: "Show in Folder";
+                activated => { App.show-file(root.song.id); }
+            }
+            if App.list-playlist != 0 && App.page == "list": MenuItem {
+                title: "Remove from This Playlist";
+                activated => { App.remove-from-playlist(root.song.id); }
+            }
+            if App.list-is-library && App.page == "list": MenuItem {
+                title: "Remove from Library";
+                activated => { App.remove(root.song.id); }
+            }
+        }
+        touch := TouchArea {
+            double-clicked => { root.play(); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && App.page == "list" && root.queue-row < 0
+                    && (e.modifiers.control || App.selected-count > 0 || App.picking)) { App.select(root.song.id); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 8px; spacing: 12px;
+            opacity: root.song.mark == "In library" ? 0.5 : 1;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 44px; height: 44px;
+                    if root.number == 0: Cover { width: 100%; height: 100%; art: root.song.art; }
+                    if root.number > 0 && !root.song.selected && !root.now && !root.hover: Text {
+                        text: root.number; font-size: 14px; font-weight: 600; color: root.second;
+                    }
+                    if root.song.selected: Rectangle {
+                        border-radius: Theme.s; background: Theme.accent;
+                        Icon { d: Icons.check; tint: Theme.on; }
+                    }
+                    if !root.song.selected && (root.hover || root.now): Rectangle {
+                        border-radius: Theme.s; background: root.number > 0 ? transparent : #0000008C;
+                        private property <color> lit: root.number == 0 ? white : root.now ? Theme.act : Theme.ink;
+                        if root.now && !root.hover: PlayingBars { moving: App.playing; tint: parent.lit; }
+                        if !root.now || root.hover: Icon {
+                            d: root.now && App.playing ? Icons.pause : Icons.play; size: 18px;
+                            tint: parent.lit;
+                        }
+                    }
+                    over := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (App.selected-count > 0 && root.queue-row < 0) { App.select(root.song.id); }
+                            else if (root.now) { App.toggle-play(); } else { root.play(); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center; spacing: 3px; horizontal-stretch: 3; min-width: 80px; preferred-width: 0;
+                Text {
+                    text: root.song.title; overflow: elide;
+                    font-size: root.number > 0 ? 15px : 14px; font-weight: 600;
+                    color: root.now && !root.night ? Theme.act : root.ink;
+                }
+                if root.number == 0 || root.song.artist != root.known: Text {
+                    text: root.song.artist; overflow: elide; font-size: 13px; color: root.second;
+                }
+            }
+            if root.song.mark != "": Text {
+                text: root.song.mark; font-size: 12px; font-weight: 700; vertical-alignment: center;
+                color: root.song.mark == "New" ? Theme.act : root.second;
+            }
+            if root.show-album: Text {
+                text: root.song.album; overflow: elide; font-size: 13px; color: root.second;
+                vertical-alignment: center; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
+            }
+            if !root.compact && (root.show-album || root.song.downloaded): VerticalLayout {
+                alignment: center; width: 16px;
+                if root.song.downloaded: Icon { d: Icons.download; tint: Theme.act; size: 16px; }
+            }
+            if !root.compact: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    changed over => { root.on-star = self.over; }
+                    size: 18px; label: "Like"; night: root.night; opacity: root.song.liked || root.hover ? 1 : 0;
+                    d: root.song.liked ? Icons.star : Icons.star-line;
+                    tint: root.song.liked ? (root.night ? white : Theme.act) : root.third;
+                    clicked => { App.like(root.song.id); }
+                }
+            }
+            if !root.compact: Text {
+                text: root.song.time; width: 48px; font-size: 13px; color: root.second;
+                vertical-alignment: center; horizontal-alignment: right;
+            }
+            VerticalLayout {
+                alignment: center;
+                more := IconButton {
+                    d: Icons.more; size: 18px; tint: root.second; label: "More"; night: root.night;
+                    opacity: root.hover ? 1 : 0;
+                    clicked => { menu.show({ x: more.absolute-position.x - root.absolute-position.x, y: 48px }); }
+                }
+            }
+        }
+    }
+}
+
+// What a right click on an album, artist or playlist offers.
+export component CardMenu inherits Rectangle {
+    in property <Card> card;
+    ContextMenuArea {
+        Menu {
+            MenuItem { title: "Play"; activated => { App.play-card(root.card); } }
+            MenuItem { title: "Open"; activated => { App.open-card(root.card); } }
+            if App.nav == "library" && App.page == "grid": MenuItem {
+                title: root.card.pinned ? "Unpin" : "Pin to the Front";
+                activated => { App.pin(root.card); }
+            }
+        }
+        @children
+    }
+}
+
+// Covers side by side, 184 px from one to the next.
+export component CardItem inherits Rectangle {
+    in property <Card> card;
+    width: 166px; height: 226px;
+    accessible-role: button;
+    accessible-label: root.card.title;
+    accessible-action-default => { App.open-card(root.card); }
+    CardMenu {
+        card: root.card;
+        touch := TouchArea { mouse-cursor: pointer; clicked => { App.open-card(root.card); } }
+    }
+    Rectangle {
+        x: 0; y: 0; width: 166px; height: 166px; border-radius: root.card.round ? 83px : Theme.r;
+        opacity: touch.has-hover && !go.over ? 0.86 : 1;
+        Cover {
+            width: 100%; height: 100%; art: root.card.art; icon: root.card.icon; pixels: 332;
+            border-radius: parent.border-radius;
+        }
+    }
+    if touch.has-hover || go.hot: Rectangle {
+        x: root.card.round ? 61px : 110px; y: root.card.round ? 61px : 110px; width: 44px;
+        height: 44px; border-radius: 22px; background: white;
+        drop-shadow-blur: 14px; drop-shadow-color: #00000060;
+        Icon { d: Icons.play; size: 18px; tint: #17171b; }
+    }
+    go := Rectangle {
+        out property <bool> hot: tap.has-hover;
+        out property <bool> over: tap.has-hover;
+        x: root.card.round ? 61px : 110px; y: root.card.round ? 61px : 110px; width: 44px; height: 44px;
+        tap := TouchArea { mouse-cursor: pointer; clicked => { App.play-card(root.card); } }
+    }
+    Text {
+        x: 0; y: 176px; width: parent.width - (root.card.pinned ? 20px : 0px); text: root.card.title; overflow: elide; font-size: 14px;
+        font-weight: 700; color: Theme.ink; horizontal-alignment: root.card.round ? center : left;
+    }
+    if root.card.pinned: Icon { x: parent.width - 16px; y: 177px; d: Icons.pin; size: 15px; tint: Theme.act; }
+    Text {
+        y: 197px; width: 100%; text: root.card.subtitle; overflow: elide; font-size: 13px;
+        color: Theme.second; horizontal-alignment: root.card.round ? center : left;
+    }
+}

@@ -1,0 +1,50 @@
+// Colours, corners and letters. `Theme` follows the chosen theme; `Deep` follows a cover.
+import "../assets/fonts/archivo_regular.ttf";
+import "../assets/fonts/archivo_medium.ttf";
+import "../assets/fonts/archivo_semibold.ttf";
+import "../assets/fonts/archivo_bold.ttf";
+import "../assets/fonts/archivo_expanded_bold.ttf";
+import "../assets/fonts/noto_sans_arabic_regular.ttf";
+import "../assets/fonts/noto_sans_arabic_semibold.ttf";
+import "../assets/fonts/noto_sans_arabic_bold.ttf";
+
+// Filled in by themes.rs.
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <color> page: #11111b;   // behind the panels
+    in-out property <color> side: #1e1e2e;   // panels
+    in-out property <color> field: #262637;  // groups on a panel
+    in-out property <color> raised: #313244;
+    in-out property <color> lifted: #45475a;
+    in-out property <color> ink: #cdd6f4;
+    in-out property <color> second: #a6adc8;
+    in-out property <color> third: #808598;
+    in-out property <color> accent: #cba6f7;
+    in-out property <color> act: #cba6f7;    // the accent as text on a panel
+    in-out property <color> on: #11111b;     // text on the accent
+    in-out property <[color]> hues: [#cba6f7, #f5c2e7, #f38ba8, #fab387, #f9e2af, #a6e3a1, #94e2d5, #89b4fa];
+    in-out property <int> corner: 14;
+    out property <color> pop: raised.mix(side, 0.4);
+    out property <color> hover: ink.with-alpha(0.07);
+    out property <color> track: ink.with-alpha(0.2);
+    out property <color> hairline: ink.with-alpha(0.1);
+    out property <color> ground: dark ? page : side; // what everything stands on
+    out property <color> card: field;
+    out property <length> big: min(36px, corner * 1.86px); // the largest cards and covers
+    out property <length> r: corner * 1.3px;
+    out property <length> s: corner * 0.8px; // small covers, rows, fields
+    out property <length> pill: min(22px, corner * 1.6px);
+    out property <string> wide: "Archivo Expanded"; // titles
+    // Whether light text belongs on a colour.
+    public pure function deep(c: color) -> bool { return c.red * 0.299 + c.green * 0.587 + c.blue * 0.114 < 140; }
+}
+
+// The player's colours, from the playing cover. Filled in by themes.rs.
+export global Deep {
+    in-out property <color> ground: #232329;
+    in-out property <color> card: #3a3a42;
+    in-out property <color> ink: #ffffff;
+    in-out property <color> second: #c8c8d0;
+    in-out property <color> third: #92929c;
+    in-out property <color> on: #17171b;     // text on ink
+}

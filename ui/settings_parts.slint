@@ -1,0 +1,83 @@
+// What every Settings page is made of.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon } from "parts.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component Note inherits Text { font-size: 13px; color: Theme.second; wrap: word-wrap; }
+
+export component GroupTitle inherits Text { font-size: 12px; font-weight: 600; color: Theme.third; }
+
+export component Group inherits Rectangle {
+    in property <string> title;
+    in property <length> pad: 20px;
+    background: Theme.field; border-radius: Theme.r;
+    VerticalLayout {
+        padding: root.pad; spacing: 12px;
+        if root.title != "": Text { text: root.title; font-size: 16px; font-weight: 700; color: Theme.ink; }
+        @children
+    }
+}
+
+// A line of a group: a coloured tile, a name, and what's on its right.
+export component Row inherits Rectangle {
+    in property <string> d;
+    in property <int> hue;
+    in property <string> text;
+    in property <string> note;
+    in property <string> value;
+    in property <bool> link;
+    in property <bool> last;
+    callback clicked();
+    min-height: 60px;
+    background: root.link && touch.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.s;
+    touch := TouchArea {
+        enabled: root.link; mouse-cursor: root.link ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    if root.link: Rectangle {
+        accessible-role: button; accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+    }
+    if !root.last: Rectangle {
+        x: 60px; y: parent.height - 1px; width: parent.width - 76px; height: 1px;
+        background: Theme.hairline;
+    }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px; spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px; height: 32px; border-radius: min(9px, Theme.r);
+                background: Theme.hues[root.hue].with-alpha(0.18);
+                Icon { d: root.d; tint: Theme.hues[root.hue]; size: 19px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
+            Text { text: root.text; overflow: elide; font-size: 14px; font-weight: 500; color: Theme.ink; }
+            if root.note != "": Text { text: root.note; font-size: 12px; color: Theme.second; wrap: word-wrap; }
+        }
+        if root.value != "": Text {
+            horizontal-stretch: 0; text: root.value; font-size: 13px; color: Theme.second;
+            vertical-alignment: center;
+        }
+        VerticalLayout { alignment: center; horizontal-stretch: 0; max-width: self.preferred-width; @children }
+        if root.link: VerticalLayout {
+            alignment: center; horizontal-stretch: 0;
+            Icon { d: Icons.right; size: 18px; tint: Theme.third; }
+        }
+    }
+}
+
+export component Page inherits ScrollView {
+    in property <length> cap: 820px;
+    VerticalLayout {
+        padding: 30px; padding-top: 4px; padding-bottom: 32px; alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            VerticalLayout { width: min(root.cap, root.width - 60px); spacing: 14px; @children }
+        }
+    }
+}
