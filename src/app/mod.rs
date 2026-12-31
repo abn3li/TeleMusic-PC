@@ -28,6 +28,7 @@ mod sound;
 mod telegram_account;
 mod ticking;
 mod upgrade;
+mod versions;
 
 use crate::{
     App, MainWindow, Shelf, account,
@@ -119,6 +120,9 @@ pub struct Core {
     pub copy: Option<(String, String)>,
     /// A better copy on its way to the song that plays.
     pub upgrade: Option<upgrade::Upgrade>,
+    pub ahead: Option<upgrade::Ahead>,
+    /// The copy playing was compared by ear, whatever its length.
+    pub compared: bool,
     pub addon_found: Option<addons::Addon>,
     pub prefetching: HashSet<String>,
     pub downloading: HashSet<i64>,
@@ -273,6 +277,8 @@ impl Core {
             better: [true; 2],
             copy: None,
             upgrade: None,
+            ahead: None,
+            compared: false,
             addon_found: None,
             prefetching: HashSet::new(),
             downloading: HashSet::new(),

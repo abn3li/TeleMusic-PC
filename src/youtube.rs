@@ -1,7 +1,8 @@
 //! YouTube Music: search, Home and pages through its public web API, audio links through yt-dlp.
 use crate::{
     account::{self, Session},
-    db::NewSong,
+    addons,
+    db::{NewSong, Song},
     tools,
 };
 use anyhow::{Context, Result, bail};
@@ -457,6 +458,79 @@ pub async fn discover(http: &reqwest::Client) -> Result<Vec<Shelf>> {
 pub async fn song(http: &reqwest::Client, video: &str) -> Result<NewSong> {
     // Its own radio opens with it.
     radio(http, video).await?.into_iter().find(|s| s.key == video).context("this song isn't on YouTube Music")
+}
+
+/// What a YouTube id holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Version {
+    /// The song itself.
+    Song,
+    /// A video, whose song is there under this id, this many seconds long.
+    Of(String, i64),
+    /// A video without one.
+    Alone,
+}
+
+/// Whether the song is a music video, and which song it's the video of: as YouTube Music pairs
+/// them for an account, or else by a search.
+pub async fn version(http: &reqwest::Client, song: &Song) -> Result<Version> {
+    let ask = json!({"videoId": song.key, "playlistId": format!("RDAMVM{}", song.key), "isAudioOnly": true});
+    let words = format!("{} {}", song.title, song.artist);
+    let search = look_up(http, &words);
+    tokio::pin!(search);
+    let next = post(http, "next", ask);
+    tokio::pin!(next);
+    // Both at once; the search isn't waited for when it isn't needed.
+    let (next, found) = tokio::select! {
+        n = &mut next => (n?, None),
+        s = &mut search => (next.await?, Some(s)),
+    };
+    match version_in(&next, &song.key).context("YouTube didn't say what this is")? {
+        Version::Alone => {}
+        v => return Ok(v),
+    }
+    let found = match found {
+        Some(f) => f?,
+        None => search.await?,
+    };
+    Ok(song_among(song, &found).map_or(Version::Alone, |s| Version::Of(s.key.clone(), s.duration)))
+}
+
+/// None when the answer isn't about this video.
+fn version_in(next: &Value, video: &str) -> Option<Version> {
+    let id = |r: &Value| r["videoId"].as_str().unwrap_or_default().to_owned();
+    let kind = |r: &Value| {
+        let config = &r["navigationEndpoint"]["watchEndpoint"]["watchEndpointMusicSupportedConfigs"];
+        config["watchEndpointMusicConfig"]["musicVideoType"].as_str().unwrap_or_default().to_owned()
+    };
+    const SONG: &str = "MUSIC_VIDEO_TYPE_ATV";
+    for pair in all(next, "playlistPanelVideoWrapperRenderer") {
+        let first = &pair["primaryRenderer"]["playlistPanelVideoRenderer"];
+        for other in pair["counterpart"].as_array().into_iter().flatten() {
+            let other = &other["counterpartRenderer"]["playlistPanelVideoRenderer"];
+            for (a, b) in [(first, other), (other, first)] {
+                if id(a) == video && kind(b) == SONG && !id(b).is_empty() && id(b) != video {
+                    return Some(Version::Of(id(b), seconds(&runs(&b["lengthText"]))));
+                }
+            }
+        }
+    }
+    let own = all(next, "playlistPanelVideoRenderer").into_iter().find(|r| id(r) == video)?;
+    let kind = kind(own);
+    Some(if kind.is_empty() || kind == SONG { Version::Song } else { Version::Alone })
+}
+
+/// The song a video is of: the one of the same name whose length is nearest, as a video can also
+/// be cut short. Under someone else's name it has to be as long, too.
+fn song_among<'a>(video: &Song, found: &'a [NewSong]) -> Option<&'a NewSong> {
+    let apart = |s: &NewSong| if video.duration > 0 { (s.duration - video.duration).abs() } else { 0 };
+    let others = || found.iter().filter(|s| s.key != video.key && s.duration > 0);
+    let named = |s: &&NewSong| addons::same_song(&video.title, &video.artist, &s.title, &s.artist);
+    others().filter(named).min_by_key(|s| apart(s)).or_else(|| {
+        let names = addons::uploaded(video);
+        let fits = |s: &NewSong| names.iter().any(|(t, a)| addons::same_song(t, a, &s.title, &s.artist));
+        others().find(|s| video.duration > 0 && apart(s) <= 5 && fits(s))
+    })
 }
 
 /// Songs that go well after this one.
@@ -992,6 +1066,71 @@ fn continuation(v: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_song(title: &str, artist: &str, duration: i64) -> Song {
+        Song {
+            id: 7,
+            source: crate::db::Source::YouTube,
+            key: "vid".into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: String::new(),
+            duration,
+            art: String::new(),
+            path: None,
+            downloaded: false,
+            liked: false,
+            mime: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_video_gives_way_to_its_song() {
+        let row = |id: &str, kind: &str| {
+            json!({"playlistPanelVideoRenderer": {"videoId": id, "lengthText": {"runs": [{"text": "3:39"}]},
+                "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs":
+                    {"watchEndpointMusicConfig": {"musicVideoType": format!("MUSIC_VIDEO_TYPE_{kind}")}}}}}})
+        };
+        let paired = json!({"playlistPanelVideoWrapperRenderer":
+            {"primaryRenderer": row("vid", "OMV"), "counterpart": [{"counterpartRenderer": row("song", "ATV")}]}});
+        let of = Version::Of("song".into(), 219);
+        assert_eq!(version_in(&paired, "vid"), Some(of));
+        assert_eq!(version_in(&paired, "song"), Some(Version::Song));
+        assert_eq!(version_in(&row("vid", "UGC"), "vid"), Some(Version::Alone));
+        assert_eq!(version_in(&row("vid", "ATV"), "vid"), Some(Version::Song));
+        assert_eq!(version_in(&row("else", "ATV"), "vid"), None);
+
+        let found = |title: &str, artist: &str, duration: i64| {
+            vec![NewSong {
+                key: "s".into(),
+                title: title.into(),
+                artist: artist.into(),
+                duration,
+                ..Default::default()
+            }]
+        };
+        let is = |v: &Song, f: Vec<NewSong>| song_among(v, &f).is_some();
+        let bodies = a_song("Bodies (Official HD Music Video)", "Drowning Pool", 210);
+        assert!(is(&bodies, found("Bodies", "Drowning Pool", 202)));
+        assert!(!is(&bodies, found("Bodies (Live)", "Drowning Pool", 202)));
+        assert!(is(&a_song("Afterlife", "Avenged Sevenfold", 243), found("Afterlife", "Avenged Sevenfold", 352)));
+        let wild = a_song("Steppenwolf - Born To Be Wild", "Max", 211);
+        assert!(is(&wild, found("Born to Be Wild", "Steppenwolf", 211)));
+        assert!(!is(&wild, found("Born to Be Wild", "Steppenwolf", 180)));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_video_and_song() {
+        let http = reqwest::Client::new();
+        let mut video = a_song("Never Gonna Give You Up", "Rick Astley", 214);
+        video.key = "dQw4w9WgXcQ".into();
+        let v = version(&http, &video).await.unwrap();
+        let Version::Of(key, seconds) = v else { panic!("{v:?}") };
+        assert!(seconds > 200, "{seconds}");
+        video.key = key;
+        assert_eq!(version(&http, &video).await.unwrap(), Version::Song);
+    }
 
     #[test]
     fn picks_the_audio() {

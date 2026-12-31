@@ -80,6 +80,7 @@ impl Core {
         // Another take of the song, or only a piece of it.
         let song_length = self.current.as_ref().map_or(0, |s| s.duration);
         if self.copy.is_some()
+            && !self.compared
             && song_length > 0
             && now.duration.is_some_and(|d| (d.as_secs_f32() - song_length as f32).abs() > addons::SLACK as f32 + 1.0)
         {
@@ -147,20 +148,41 @@ impl Core {
     /// Looks up the next song's YouTube link early, so it starts at once.
     pub fn prefetch_next(&mut self) {
         let Some(song) = self.coming() else { return };
+        let song = self.as_played(song);
+        // First of all whether it's a video: its song has another link and length.
+        if self.version(&song).is_none() && song.path.is_none() && !self.offline {
+            let (asked, done) = (format!("version:{}", song.key), format!("versioned:{}", song.key));
+            if self.prefetching.insert(asked) {
+                let http = self.http.clone();
+                return self.spawn(async move { (youtube::version(&http, &song).await, song.key) }, |c, (v, key)| {
+                    if let Ok(v) = v {
+                        c.keep_version(&key, &v);
+                    }
+                    c.prefetching.insert(done);
+                });
+            }
+            if !self.prefetching.contains(&done) {
+                return;
+            }
+        }
         if self.wants_better(&song) && self.prefetching.insert(format!("addon:{}", song.id)) {
             let (asker, song) = (self.addons.asker(), song.clone());
             self.rt.spawn(async move { asker.look(&song).await });
         }
-        let known = self.links.get(&song.key).is_some_and(|l| l.fresh());
+        if self.wants_better(&song) {
+            self.upgrade_ahead(&song);
+        }
+        let key = self.plays(&song);
+        let known = self.links.get(&key).is_some_and(|l| l.fresh());
         if self.offline
             || song.source != Source::YouTube
             || song.path.is_some()
             || known
-            || !self.prefetching.insert(song.key.clone())
+            || !self.prefetching.insert(key.clone())
         {
             return;
         }
-        let (key, http) = (song.key, self.http.clone());
+        let http = self.http.clone();
         self.spawn(async move { (youtube::audio_link(&http, &key).await, key) }, |c, (r, key)| {
             // A failed lookup stays marked, so it isn't tried ten times a second.
             if let Ok(link) = r {
@@ -171,7 +193,7 @@ impl Core {
     }
 
     /// The song after this one, if the list has one.
-    fn coming(&self) -> Option<Song> {
+    pub fn coming(&self) -> Option<Song> {
         self.db.song(*self.queue.next_in_queue().first().or(self.queue.up_next().first())?)
     }
 
@@ -188,7 +210,7 @@ impl Core {
 
     /// Whether the song can sound at once: here already, or its link known.
     pub fn is_ready(&self, song: &Song) -> bool {
-        here(song) || song.source == Source::Telegram || self.links.get(&song.key).is_some_and(|l| l.fresh())
+        here(song) || song.source == Source::Telegram || self.links.get(&self.plays(song)).is_some_and(|l| l.fresh())
     }
 
     pub fn set_sleep(&mut self, minutes: i32) {

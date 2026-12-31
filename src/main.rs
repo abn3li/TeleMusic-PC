@@ -3,6 +3,7 @@
 //! does is in `app`; the other files each talk to one thing outside it, such as Telegram or the sound device.
 mod account;
 mod addons;
+mod align;
 mod app;
 mod apple;
 mod art;

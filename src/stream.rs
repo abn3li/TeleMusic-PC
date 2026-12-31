@@ -69,19 +69,52 @@ impl YouTubeFile {
     }
 }
 
+/// An addon's file, read on in one go for as long as the pieces wanted follow each other.
+pub struct AddonFile {
+    copy: Copy,
+    /// The answer being read, where in the file it is, and what was read past the last piece.
+    flow: tokio::sync::Mutex<Option<(u64, reqwest::Response, Vec<u8>)>>,
+}
+
+impl AddonFile {
+    async fn piece(&self, start: u64, want: usize, seen: &mut (dyn FnMut(usize, &[u8]) + Send)) -> Result<Vec<u8>> {
+        let mut flow = self.flow.lock().await;
+        // Put back only when the piece came whole.
+        let going = flow.take().filter(|f| f.0 == start);
+        let (_, mut answer, mut all) = match going {
+            Some(f) => f,
+            None => (start, self.copy.from(start).await?, vec![]),
+        };
+        seen(0, &all[..all.len().min(want)]);
+        while all.len() < want {
+            let part = tokio::time::timeout(Duration::from_secs(20), answer.chunk()).await??;
+            let part = part.context("The addon's file broke off")?;
+            seen(all.len(), &part[..part.len().min(want - all.len())]);
+            all.extend_from_slice(&part);
+        }
+        let rest = all.split_off(want);
+        *flow = Some((start + want as u64, answer, rest));
+        Ok(all)
+    }
+}
+
 pub enum Origin {
     Telegram(Arc<Telegram>, Box<Document>),
     YouTube(YouTubeFile),
-    Addon(Copy),
+    Addon(Box<AddonFile>),
     #[cfg(test)]
     Bytes(Vec<u8>, Duration),
 }
 
 impl Origin {
+    pub fn addon(copy: Copy) -> Self {
+        Self::Addon(Box::new(AddonFile { copy, flow: None.into() }))
+    }
+
     async fn len(&self) -> Result<u64> {
         match self {
             Origin::Telegram(_, d) => d.size().map(|s| s as u64).context("Telegram gave no file size"),
-            Origin::Addon(c) => Ok(c.size),
+            Origin::Addon(a) => Ok(a.copy.size),
             Origin::YouTube(y) if y.size > 0 => Ok(y.size),
             Origin::YouTube(y) => {
                 let r = y.range(0, 0).await?;
@@ -100,7 +133,7 @@ impl Origin {
         let want = (len - start).min(CHUNK as u64);
         let bytes = match self {
             Origin::Telegram(t, d) => tokio::time::timeout(Duration::from_secs(30), t.chunk(d, i)).await??,
-            Origin::Addon(c) => c.range(start, start + want - 1).await?,
+            Origin::Addon(a) => a.piece(start, want as usize, seen).await?,
             Origin::YouTube(y) => {
                 let mut r = y.range(start, start + want - 1).await?;
                 if r.status() != 206 && start > 0 {
@@ -186,6 +219,9 @@ pub struct StreamFile {
     len: u64,
     gone: Arc<AtomicBool>,
     wanted: Arc<Wanted>,
+    /// Where the last jump went, and whether it's only to look around.
+    jumped: u64,
+    looking: Arc<AtomicBool>,
 }
 
 /// Reads at a place without moving the file's own, which several readers share.
@@ -212,7 +248,19 @@ impl StreamFile {
             len: self.len,
             gone: Arc::default(),
             wanted: self.wanted.clone(),
+            jumped: 0,
+            looking: Arc::default(),
         }
+    }
+    /// For the search of a place that's here already. A FLAC is searched by jumps that begin at the
+    /// middle of the file, which would each wait for a part that isn't needed. While this is on
+    /// such a jump lands at the end of what's here: also too far, which is all the search asks.
+    pub fn look(&self) {
+        self.looking.store(true, Relaxed);
+    }
+    /// Turned off once the place is found.
+    pub fn looking(&self) -> Arc<AtomicBool> {
+        self.looking.clone()
     }
     /// How much is here without a gap, from the start.
     pub fn arrived(&self) -> u64 {
@@ -236,6 +284,17 @@ impl Read for StreamFile {
         }
         let i = (self.pos / CHUNK as u64) as usize;
         let mut state = self.shared.state.lock().unwrap();
+        if self.looking.load(Relaxed) && !state.have[i] {
+            let front = state.have.iter().take_while(|h| **h).count() as u64 * CHUNK as u64;
+            let instead = front.saturating_sub(CHUNK as u64 / 2) + (self.pos - self.jumped);
+            if self.pos >= self.jumped && instead < front {
+                drop(state);
+                let n = buf.len().min((front - instead).min(self.len - self.pos) as usize);
+                let n = read_at(&self.file, &mut buf[..n], instead)?;
+                self.pos += n as u64;
+                return Ok(n);
+            }
+        }
         state.want = i;
         let inside = self.pos % CHUNK as u64;
         while !state.have[i] && !(state.part.0 == i && state.part.1 > inside) {
@@ -269,6 +328,7 @@ impl Seek for StreamFile {
             SeekFrom::Current(d) => self.pos as i64 + d,
         };
         self.pos = u64::try_from(to).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        self.jumped = self.pos;
         Ok(self.pos)
     }
 }
@@ -300,6 +360,8 @@ pub async fn open(origin: Origin, dest: PathBuf, done: impl FnOnce(PathBuf) + Se
         len,
         gone: Arc::default(),
         wanted: Arc::new(Wanted(shared.clone())),
+        jumped: 0,
+        looking: Arc::default(),
     };
     tokio::spawn(async move {
         let result = fill(&origin, &shared, out, len).await;

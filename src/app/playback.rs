@@ -1,7 +1,8 @@
 //! Starting, stopping and moving between songs, and coming back to the last one after a restart.
 use super::downloads::extension;
 use super::rows::clock;
-use super::{Core, on_ui, with};
+use super::upgrade::{self, Original};
+use super::{Core, on_ui, versions, with};
 use crate::{
     App, SongRow, addons,
     db::{Song, Source},
@@ -36,6 +37,7 @@ impl Core {
 
     /// Finds the song's sound and plays it. A later `start` makes this one's answer count for nothing.
     pub fn start(&mut self, song: Song, from: Duration) {
+        let song = self.as_played(song);
         self.ticket += 1;
         let ticket = self.ticket;
         let changed = self.current.as_ref().is_none_or(|s| s.id != song.id);
@@ -52,6 +54,7 @@ impl Core {
         self.current = Some(song.clone());
         self.copy = None;
         self.upgrade = None;
+        self.compared = false;
         if from.is_zero() {
             _ = self.db.played(song.id);
             self.keep_queue();
@@ -68,10 +71,15 @@ impl Core {
             .filter(|p| !standing && Path::new(p).is_file() && (better || self.offline || !addons::is_copy(p)));
         if let Some(path) = kept {
             let ext = Path::new(path).extension().unwrap_or_default().to_string_lossy().into_owned();
+            self.check_kept(&song);
             if addons::is_copy(path) {
                 self.copy = Some(("Addon".into(), ext.to_uppercase()));
+                self.compared = upgrade::is_compared(path);
             } else if better {
                 self.begin_upgrade(&song);
+                if let Some(u) = &mut self.upgrade {
+                    u.original = Some((Original::File(path.into()), ext.clone()));
+                }
             }
             let result = std::fs::File::open(path)
                 .context("Couldn't open the file")
@@ -92,7 +100,8 @@ impl Core {
         if standing {
             return self.start_twin(song, from, level);
         }
-        if better {
+        // Before it's known whether this is a video, a copy of the wrong length would be looked for.
+        if better && self.version(&song).is_some() {
             self.begin_upgrade(&song);
         }
         let dest = self.data.join("cache").join(format!("{}.{}", song.id, extension(&song)));
@@ -109,6 +118,14 @@ impl Core {
             }
             if c.ticket != ticket {
                 return;
+            }
+            if better && c.upgrade.is_none() {
+                let song = c.as_played(song.clone());
+                c.begin_upgrade(&song);
+                c.current = Some(song);
+            }
+            if let (Ok((stream, _)), Some(u)) = (&r, &mut c.upgrade) {
+                u.original = Some((Original::Stream(stream.again()), extension(&song).into()));
             }
             let result = r.and_then(|(stream, _)| c.player.play(Input::Stream(stream), extension(&song), from, level));
             if let Err(e) = result {
@@ -155,19 +172,26 @@ impl Core {
         &self,
         song: &Song,
     ) -> impl Future<Output = Result<(stream::Origin, Option<(String, AudioLink)>)>> + Send + use<> {
-        let (tg, http, key, source) = (self.tg.clone(), self.http.clone(), song.key.clone(), song.source);
-        let known = self.links.get(&key).filter(|l| l.fresh()).cloned();
+        let (tg, http, song, plays) = (self.tg.clone(), self.http.clone(), song.clone(), self.plays(song));
+        let version = self.version(&song);
+        let known = self.links.get(&plays).filter(|l| l.fresh() && version.is_some()).cloned();
         async move {
-            if source == Source::Telegram {
+            if song.source == Source::Telegram {
                 let tg = tg.context("Sign in to Telegram in Settings to play this song")?;
-                let document = tokio::time::timeout(Duration::from_secs(25), tg.document(&key))
+                let document = tokio::time::timeout(Duration::from_secs(25), tg.document(&song.key))
                     .await
                     .context("Telegram isn't answering")??;
                 return Ok((stream::Origin::Telegram(tg, Box::new(document)), None));
             }
-            let link = match known {
-                Some(l) => l,
-                None => youtube::audio_link(&http, &key).await?,
+            let (key, link) = match known {
+                Some(l) => (plays, l),
+                None => {
+                    let (key, link, learned) = versions::link(&http, &song, version).await?;
+                    if let Some(v) = learned {
+                        on_ui(move |c| c.keep_version(&song.key, &v));
+                    }
+                    (key, link)
+                }
             };
             let file = stream::YouTubeFile::new(http, key.clone(), link.clone());
             Ok((stream::Origin::YouTube(file), Some((key, link))))
@@ -197,7 +221,7 @@ impl Core {
             return;
         }
         // A remembered YouTube link can stop working early: look it up once more.
-        if self.links.remove(&song.key).is_some() && !self.link_retry {
+        if self.links.remove(&self.plays(&song)).is_some() && !self.link_retry {
             self.link_retry = true;
             let at = self.resume_at;
             self.start(song, at);
@@ -233,6 +257,7 @@ impl Core {
     pub fn stop(&mut self) {
         self.ticket += 1;
         self.player.stop();
+        (self.upgrade, self.ahead) = (None, None);
         self.current = None;
         self.playing = false;
         self.app().set_player_open(false);

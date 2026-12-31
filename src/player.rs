@@ -333,10 +333,24 @@ impl Player {
     }
 
     /// Brings in another copy of the song playing, unheard until the song gets to `at`.
-    pub fn swap(&mut self, input: Input, extension: &str, at: Duration, length: Duration, level: f32) -> Result<()> {
+    /// The copy's own time for that moment is `shift` seconds further.
+    pub fn swap(
+        &mut self,
+        input: Input,
+        extension: &str,
+        (at, shift): (Duration, f64),
+        length: Duration,
+        level: f32,
+    ) -> Result<()> {
         self.coming = None;
         if self.track.is_some() && self.leaving.is_none() {
-            let track = Self::load(input, extension, at, SWAP_FADE, level)?;
+            if let Input::Stream(s) = &input
+                && extension == "flac"
+            {
+                s.look();
+            }
+            let from = Duration::from_secs_f64((at.as_secs_f64() + shift).max(0.0));
+            let track = Self::load(input, extension, from, SWAP_FADE, level)?;
             self.coming = Some(Coming { track, at, length, format: None });
         }
         Ok(())
@@ -368,16 +382,20 @@ impl Player {
             Input::Stream(s) => Some(s.stopper()),
             Input::File(_) => None,
         };
+        let looking = match &input {
+            Input::Stream(s) => s.looking(),
+            Input::File(_) => Arc::default(),
+        };
         let (st, ext) = (status.clone(), extension.to_owned());
         std::thread::Builder::new().name("decoder".into()).spawn(move || {
             let result = match input {
                 Input::File(f) => match f.metadata().map(|m| m.len()) {
-                    Ok(len) => decode(BufReader::new(f), len, &ext, from, format_tx, block_tx, seek_rx, &st),
+                    Ok(len) => decode(BufReader::new(f), len, &ext, from, &looking, format_tx, block_tx, seek_rx, &st),
                     Err(e) => Err(e.into()),
                 },
                 Input::Stream(s) => {
                     let len = s.len();
-                    decode(BufReader::new(s), len, &ext, from, format_tx, block_tx, seek_rx, &st)
+                    decode(BufReader::new(s), len, &ext, from, &looking, format_tx, block_tx, seek_rx, &st)
                 }
             };
             if let Err(e) = result {
@@ -643,19 +661,17 @@ fn decode<R: Read + Seek + Send + Sync + 'static>(
     len: u64,
     extension: &str,
     from: Duration,
+    looking: &AtomicBool,
     format: Sender<Format>,
     blocks: SyncSender<Block>,
     seeks: Receiver<(u64, Duration)>,
     status: &Status,
 ) -> Result<()> {
-    let mut song = Decoder::builder()
-        .with_data(crate::early::Early::new(data, len)?)
-        .with_byte_len(len)
-        .with_hint(extension)
-        .build()?;
+    let mut song = reader(data, len, extension)?;
     if !from.is_zero() {
         song.try_seek(from)?;
     }
+    looking.store(false, Relaxed);
     let (channels, rate) = (song.channels(), song.sample_rate());
     if format.send(Format { channels, rate, duration: song.total_duration() }).is_err() {
         return Ok(());
@@ -691,6 +707,58 @@ fn decode<R: Read + Seek + Send + Sync + 'static>(
         }
         if ended && blocks.send(Block { generation, samples: vec![] }).is_err() {
             return Ok(());
+        }
+    }
+}
+
+type Song<R> = Decoder<crate::early::Early<R>>;
+
+fn reader<R: Read + Seek + Send + Sync + 'static>(data: R, len: u64, extension: &str) -> Result<Song<R>> {
+    let data = crate::early::Early::new(data, len)?;
+    Ok(Decoder::builder().with_data(data).with_byte_len(len).with_hint(extension).build()?)
+}
+
+/// A piece of a song in one channel, at only so many samples a second. For comparing, not hearing.
+pub fn listen(input: Input, extension: &str, from: Duration, time: Duration, rate: usize) -> Result<Vec<f32>> {
+    fn piece<R: Read + Seek + Send + Sync + 'static>(
+        mut song: Song<R>,
+        from: Duration,
+        time: Duration,
+        rate: usize,
+    ) -> Result<Vec<f32>> {
+        if !from.is_zero() {
+            song.try_seek(from)?;
+        }
+        let (channels, step) = (song.channels().get() as usize, song.sample_rate().get() as f64 / rate as f64);
+        let count = (time.as_secs_f64() * rate as f64) as usize;
+        let (mut out, mut seen) = (Vec::with_capacity(count), 0usize);
+        while out.len() < count {
+            // The mean of what falls into each step.
+            let until = ((out.len() + 1) as f64 * step) as usize;
+            let (mut sum, mut n) = (0f32, 0);
+            for x in song.by_ref().take((until - seen) * channels) {
+                sum += x;
+                n += 1;
+            }
+            if n < (until - seen) * channels {
+                break;
+            }
+            seen = until;
+            out.push(sum / n.max(1) as f32);
+        }
+        Ok(out)
+    }
+    match input {
+        Input::File(f) => {
+            let len = f.metadata()?.len();
+            piece(reader(BufReader::new(f), len, extension)?, from, time, rate)
+        }
+        Input::Stream(s) => {
+            if extension == "flac" {
+                s.look();
+            }
+            let len = s.len();
+            piece(reader(BufReader::new(s), len, extension)?, from, time, rate)
         }
     }
 }
@@ -791,7 +859,7 @@ mod tests {
             wait(&mut p, "first", |n| n.position > Duration::from_millis(500));
             let (from, clock) = (p.poll().position, std::time::Instant::now());
             let length = Duration::from_secs(20);
-            p.swap(open(&short), "flac", from + Duration::from_secs(1), length, 0.0).unwrap();
+            p.swap(open(&short), "flac", (from + Duration::from_secs(1), 0.0), length, 0.0).unwrap();
             let done = |p: &mut Player| {
                 let begun = std::time::Instant::now();
                 loop {
@@ -806,7 +874,7 @@ mod tests {
             let (place, why) = done(&mut p);
             assert!(why.is_err() && place < Duration::from_secs(2));
             let at = p.poll().position + Duration::from_secs(1);
-            p.swap(open(&better), "flac", at, length, 0.0).unwrap();
+            p.swap(open(&better), "flac", (at, 0.0), length, 0.0).unwrap();
             let (place, why) = done(&mut p);
             assert!(why.is_ok() && place >= at && !p.swapping(), "{why:?}");
             assert_eq!(p.path().unwrap().0, 48000);
@@ -815,7 +883,7 @@ mod tests {
             println!("exact {} ({:?}): {off:.3} s off after the swap", p.is_exact(), p.inexact);
             assert!(off.abs() < if exact { 0.6 } else { 0.12 } && p.leaving.is_none(), "{off}");
             // A seek before the moment calls it off.
-            p.swap(open(&better), "flac", end.position + Duration::from_secs(2), length, 0.0).unwrap();
+            p.swap(open(&better), "flac", (end.position + Duration::from_secs(2), 0.0), length, 0.0).unwrap();
             p.seek(Duration::from_secs(10));
             assert!(!p.swapping());
             wait(&mut p, "seek", |n| !n.loading && n.position > Duration::from_millis(10_200));

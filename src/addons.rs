@@ -25,6 +25,8 @@ const PAUSE: Duration = Duration::from_secs(180);
 const PAUSE_AFTER: u32 = 4;
 /// Seconds two copies of one recording may differ by.
 pub const SLACK: i64 = 3;
+/// A video may be this much longer or shorter than the album's copy. Then they're compared by ear.
+const VIDEO_SLACK: i64 = 25;
 
 // ---- What an addon says about itself ----
 
@@ -165,6 +167,25 @@ impl Addon {
     pub fn value(&self, f: &Field) -> Option<String> {
         self.settings.get(&f.key).cloned().or_else(|| f.default.clone())
     }
+    /// Settings that ask for plain lossless, where the ones chosen may bring something else, such as
+    /// surround sound that isn't lossless. Empty when there's nothing to change.
+    fn plain_lossless(&self) -> Vec<(String, String)> {
+        let has = |s: &str, words: &[&str]| words.iter().any(|w| s.contains(w));
+        let better = self.manifest.fields.iter().filter_map(|f| {
+            let name = format!("{} {}", f.key, f.label).to_lowercase();
+            if f.kind == "toggle" && has(&name, &["atmos", "dolby", "spatial", "360"]) {
+                return Some(pair(&f.key, "false"));
+            }
+            let said = |o: &(String, String)| format!("{} {}", o.0, o.1).to_lowercase();
+            let lossless =
+                f.options.iter().filter(|o| has(&said(o), &["lossless", "flac"]) && !said(o).contains("lossy"));
+            // CD quality is there more often than anything above it.
+            let pick = lossless.max_by_key(|o| has(&said(o), &["16-bit", "16 bit", "16bit", "44.1", "cd "]))?;
+            Some(pair(&f.key, &pick.0))
+        });
+        better.filter(|(k, v)| self.options().iter().all(|o| o.0 != *k || o.1 != *v)).collect()
+    }
+
     fn options(&self) -> Vec<(String, String)> {
         self.manifest.fields.iter().filter_map(|f| Some((f.key.clone(), self.value(f)?))).collect()
     }
@@ -323,7 +344,8 @@ fn artists(names: &str) -> HashSet<String> {
             *parts.last_mut().unwrap() += &format!("{word} ");
         }
     }
-    parts.iter().map(|p| plain(p)).filter(|p| !p.is_empty()).collect()
+    let bare = |p: &String| plain(p).trim_start_matches("the ").to_owned();
+    parts.iter().map(bare).filter(|p| !p.is_empty()).collect()
 }
 
 /// The title itself, and the words around it that make it another recording.
@@ -396,6 +418,22 @@ pub fn valid_isrc(code: &str) -> Option<String> {
     .then_some(c)
 }
 
+/// What a video by someone else may hold, by its name: "Artist - Title (Lyrics)", or the other way round.
+pub fn uploaded(song: &Song) -> Vec<(String, String)> {
+    let title = song.title.replace(['–', '—', '|'], "-");
+    let Some((a, b)) = title.split_once("- ").or_else(|| title.split_once(" -")) else { return vec![] };
+    let bare = |s: &str| {
+        let mut words: Vec<&str> = s.split_whitespace().collect();
+        let noise = ["lyrics", "lyric", "with", "official", "video", "audio", "music", "hd", "hq", "4k"];
+        while words.len() > 1 && words.last().is_some_and(|w| noise.contains(&w.to_lowercase().as_str())) {
+            words.pop();
+        }
+        words.join(" ")
+    };
+    let (a, b) = (bare(a), bare(b));
+    if a.is_empty() || b.is_empty() { vec![] } else { vec![(b.clone(), a.clone()), (a, b)] }
+}
+
 /// The recording's worldwide code, from Deezer's open catalogue.
 async fn isrc_of(http: &reqwest::Client, song: &Song) -> Option<String> {
     let words = format!(
@@ -421,6 +459,7 @@ struct Track {
     isrc: Option<String>,
     url: Option<String>,
     format: String,
+    unsure: bool,
 }
 
 impl Track {
@@ -434,15 +473,25 @@ impl Track {
             isrc: text(v, "isrc", 20).and_then(|c| valid_isrc(&c)),
             url: text(v, "streamURL", 4000).or_else(|| text(v, "url", 4000)),
             format: text(v, "format", 20).unwrap_or_default().to_lowercase(),
+            unsure: false,
         })
     }
 
-    fn is(&self, song: &Song, isrc: Option<&str>) -> bool {
-        if let (Some(a), Some(b)) = (isrc, &self.isrc) {
-            return a == b;
+    /// The track, if it's the song or may be.
+    fn matching(mut self, song: &Song, isrc: Option<&str>) -> Option<Self> {
+        let coded = isrc.zip(self.isrc.as_deref()).map(|(a, b)| a == b);
+        if coded == Some(true) {
+            return Some(self);
         }
-        let near = song.duration <= 0 || self.seconds <= 0 || (song.duration - self.seconds).abs() <= SLACK;
-        near && same_song(&song.title, &song.artist, &self.title, &self.artist)
+        let known = song.duration > 0 && self.seconds > 0;
+        let apart = if known { (song.duration - self.seconds).abs() } else { 0 };
+        let named = same_song(&song.title, &song.artist, &self.title, &self.artist);
+        if named && apart <= SLACK && coded.is_none() {
+            return Some(self);
+        }
+        self.unsure = true;
+        let named = named || uploaded(song).iter().any(|(t, a)| same_song(t, a, &self.title, &self.artist));
+        (named && known && apart <= VIDEO_SLACK).then_some(self)
     }
 }
 
@@ -459,18 +508,28 @@ pub struct Copy {
     /// The addon's name.
     pub from: String,
     pub detail: String,
+    /// Only its name fits: it has to sound the same, and may stand at another moment.
+    pub unsure: bool,
     until: Instant,
 }
 
 impl Copy {
-    pub async fn range(&self, start: u64, end: u64) -> Result<Vec<u8>> {
-        let answer = fetch(&self.http, &self.url, self.home, Some((start, end)), Duration::from_secs(45))
+    /// The file from `start` to its end, to be read as it comes. Each request takes these servers
+    /// most of a second to begin, so asking for piece after piece would be slow.
+    pub async fn from(&self, start: u64) -> Result<reqwest::Response> {
+        let all = fetch(&self.http, &self.url, self.home, Some((start, self.size - 1)), Duration::from_secs(3600));
+        let answer = tokio::time::timeout(Duration::from_secs(30), all)
             .await
+            .context("The addon took too long to answer.")?
             .map_err(|f| anyhow::anyhow!(f.why))?;
         if answer.status() != 206 {
             bail!("The addon refused the file ({})", answer.status().as_u16());
         }
-        read_up_to(answer, (end - start + 1) as usize).await.context("The addon's file broke off")
+        let begins = answer.headers().get("content-range").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        if !begins.trim_start_matches("bytes").trim().starts_with(&format!("{start}-")) {
+            bail!("The addon sent another part of the file");
+        }
+        Ok(answer)
     }
 }
 
@@ -585,15 +644,25 @@ impl Asker {
         Err(())
     }
 
-    async fn track(&self, addon: &Addon, song: &Song, isrc: Option<&str>) -> Result<Option<Track>, ()> {
+    /// The song in the addon's catalogue, apart from the ones `tried` already.
+    async fn track(
+        &self,
+        addon: &Addon,
+        song: &Song,
+        isrc: Option<&str>,
+        tried: &[String],
+    ) -> Result<Option<Track>, ()> {
         let m = &addon.manifest;
+        let new = |t: &Track| !tried.contains(&t.id);
         let mut trouble = false;
         if let (Some(code), true) = (isrc, m.by_isrc()) {
             match self.ask(addon, &["resolve-isrc"], vec![pair("isrc", code)], true).await {
                 Ok(Some(v)) => {
                     let raw = [&v["track"], &v["tracks"][0], &v["item"], &v].into_iter().find(|x| x.is_object());
                     // Asked for by its code: without one of its own, that is what it is.
-                    if let Some(t) = raw.and_then(Track::read).filter(|t| t.isrc.as_deref().is_none_or(|c| c == code)) {
+                    if let Some(t) =
+                        raw.and_then(Track::read).filter(|t| new(t) && t.isrc.as_deref().is_none_or(|c| c == code))
+                    {
                         return Ok(Some(t));
                     }
                 }
@@ -609,11 +678,11 @@ impl Asker {
             }
             match self.ask(addon, &["resolve"], q, true).await {
                 // It answered: its word stands.
-                Ok(Some(v)) => {
+                Ok(Some(v)) if tried.is_empty() => {
                     let raw = [&v["item"], &v["track"], &v].into_iter().find(|x| x.is_object());
-                    return Ok(raw.and_then(Track::read).filter(|t| t.is(song, isrc)));
+                    return Ok(raw.and_then(Track::read).and_then(|t| t.matching(song, isrc)));
                 }
-                Ok(None) => {}
+                Ok(_) => {}
                 Err(()) => trouble = true,
             }
         }
@@ -623,27 +692,46 @@ impl Asker {
                 format!("{first} {}", crate::lyrics::clean(&song.title)),
                 format!("{} {}", song.artist, song.title),
             ];
+            // As its title says, whoever uploaded it.
+            words.extend(uploaded(song).first().map(|(t, a)| format!("{a} {}", crate::lyrics::clean(t))));
             words.dedup();
+            let mut maybe: Vec<Track> = vec![];
             for q in words {
-                match self.ask(addon, &["search"], vec![pair("q", q), pair("limit", "3")], true).await {
+                match self.ask(addon, &["search"], vec![pair("q", q), pair("limit", "10")], true).await {
                     Ok(Some(v)) => {
-                        if let Some(t) = items(&v, "tracks", 50).filter_map(Track::read).find(|t| t.is(song, isrc)) {
-                            return Ok(Some(t));
+                        let fits = |t: Track| t.matching(song, isrc).filter(new);
+                        for t in items(&v, "tracks", 50).filter_map(Track::read).filter_map(fits) {
+                            if !t.unsure {
+                                return Ok(Some(t));
+                            }
+                            maybe.push(t);
                         }
                     }
                     Ok(None) => {}
                     Err(()) => trouble = true,
                 }
             }
+            if let Some(t) = maybe.into_iter().min_by_key(|t| (t.seconds - song.duration).abs()) {
+                return Ok(Some(t));
+            }
         }
         if trouble { Err(()) } else { Ok(None) }
     }
 
     async fn copy(&self, addon: &Addon, track: Track) -> Result<Option<Copy>, ()> {
-        let (link, said, detail, expires) = match track.url {
+        let found = self.copy_as(addon, &track, vec![]).await?;
+        let plain = addon.plain_lossless();
+        if found.is_some() || track.url.is_some() || plain.is_empty() {
+            return Ok(found);
+        }
+        self.copy_as(addon, &track, plain).await
+    }
+
+    async fn copy_as(&self, addon: &Addon, track: &Track, settings: Vec<(String, String)>) -> Result<Option<Copy>, ()> {
+        let (link, said, detail, expires) = match track.url.clone() {
             Some(u) => (u, track.format.clone(), String::new(), None),
             None => {
-                let Some(v) = self.ask(addon, &["stream", &track.id], vec![], true).await? else { return Ok(None) };
+                let Some(v) = self.ask(addon, &["stream", &track.id], settings, true).await? else { return Ok(None) };
                 if v["encrypted"].as_bool() == Some(true) {
                     return Ok(None);
                 }
@@ -691,6 +779,7 @@ impl Asker {
             ext,
             from: addon.manifest.name.clone(),
             detail,
+            unsure: track.unsure,
             until: Instant::now() + left,
         }))
     }
@@ -701,15 +790,26 @@ impl Asker {
         let isrc = if coded { isrc_of(&self.http, song).await } else { None };
         let mut trouble = false;
         for addon in list {
-            let found = match self.track(addon, song, isrc.as_deref()).await {
-                Ok(Some(t)) => self.copy(addon, t).await,
-                Ok(None) => Ok(None),
-                Err(()) => Err(()),
-            };
-            match found {
-                Ok(Some(c)) => return Ok(Some(c)),
-                Ok(None) => {}
-                Err(()) => trouble = true,
+            // The same recording can be there more than once, and not each time lossless.
+            let mut tried = vec![];
+            while tried.len() < 3 {
+                let t = match self.track(addon, song, isrc.as_deref(), &tried).await {
+                    Ok(Some(t)) => t,
+                    Ok(None) => break,
+                    Err(()) => {
+                        trouble = true;
+                        break;
+                    }
+                };
+                tried.push(t.id.clone());
+                match self.copy(addon, t).await {
+                    Ok(Some(c)) => return Ok(Some(c)),
+                    Ok(None) => {}
+                    Err(()) => {
+                        trouble = true;
+                        break;
+                    }
+                }
             }
         }
         if trouble { Err(()) } else { Ok(None) }
@@ -1092,6 +1192,24 @@ mod tests {
     }
 
     #[test]
+    fn another_length_or_uploader_is_only_a_maybe() {
+        let track = |title: &str, artist: &str, seconds: i64| {
+            Track::read(&json!({ "id": "1", "title": title, "artist": artist, "duration": seconds })).unwrap()
+        };
+        let fits = |s: &Song, t: Track| t.matching(s, None).map(|t| !t.unsure);
+        let toxicity = song("Toxicity", "System Of A Down", 225);
+        assert_eq!(fits(&toxicity, track("Toxicity", "System of a Down", 224)), Some(true));
+        assert_eq!(fits(&toxicity, track("Toxicity", "System of a Down", 219)), Some(false));
+        assert_eq!(fits(&toxicity, track("Toxicity", "System of a Down", 190)), None);
+        assert_eq!(fits(&toxicity, track("Aerials", "System of a Down", 225)), None);
+        let wild = || track("Born To Be Wild", "Steppenwolf", 211);
+        assert_eq!(fits(&song("Steppenwolf - Born To Be Wild", "Max", 211), wild()), Some(false));
+        assert_eq!(fits(&song("Born To Be Wild - Steppenwolf lyrics", "Max", 213), wild()), Some(false));
+        assert_eq!(fits(&song("Steppenwolf - Born To Be Wild (cover)", "Max", 211), wild()), None);
+        assert_eq!(fits(&song("Steppenwolf - Born To Be Wild", "Max", 0), wild()), None);
+    }
+
+    #[test]
     fn only_the_same_recording_matches() {
         let same = |a, b, c, d| same_song(a, b, c, d);
         assert!(same("Glimpse of Us", "Joji", "Glimpse Of Us", "JOJI"));
@@ -1104,6 +1222,7 @@ mod tests {
         assert!(!same("Joji - Run", "Joji", "Joji - Sanctuary", "Joji"));
         assert!(!same("Glimpse of Us", "Joji", "Glimpse of Us", "Someone"));
         assert!(!same("Glimpse of Us", "Joji", "Glimpse of Us", ""));
+        assert!(same("Iris", "Goo Goo Dolls", "Iris", "The Goo Goo Dolls"));
         assert_eq!(valid_isrc(" uswb12201789 ").as_deref(), Some("USWB12201789"));
         assert_eq!(valid_isrc("USWB1220178"), None);
     }
@@ -1167,19 +1286,19 @@ mod tests {
         .await;
         let addon = asker(vec![]).read(&format!("{at}/k/manifest.json")).await.unwrap();
         let ask = asker(vec![addon.clone()]);
-        let track = ask.track(&addon, &song("Run", "Joji", 200), None).await.unwrap().unwrap();
+        let track = ask.track(&addon, &song("Run", "Joji", 200), None, &[]).await.unwrap().unwrap();
         assert_eq!(track.id, "a/1");
         // Its file is unreachable: trouble, not a miss.
         assert!(ask.copy(&addon, track).await.is_err());
         assert_eq!(ask.live().notes["t"], "Key expires soon");
         assert!(
-            asked.lock().unwrap().iter().any(|p| p.starts_with("/k/search?quality=best&q=Joji+Run&limit=3")),
+            asked.lock().unwrap().iter().any(|p| p.starts_with("/k/search?quality=best&q=Joji+Run&limit=10")),
             "{asked:?}"
         );
         let direct = Track { url: Some(format!("{at}/file")), ..Track::read(&json!({ "id": 1 })).unwrap() };
         let copy = ask.copy(&addon, direct).await.unwrap().unwrap();
         assert_eq!((copy.ext, copy.size, copy.from.as_str()), ("flac", 5004, "Test"));
-        assert_eq!(copy.range(1000, 1999).await.unwrap(), whole[1000..2000]);
+        assert_eq!(copy.from(1000).await.unwrap().bytes().await.unwrap(), whole[1000..]);
         let words = ask.lyrics("Run", "Joji").await.unwrap();
         assert!(words.0.is_empty() && words.1.contains("Two"));
         // Lyrics requests don't carry the settings.
