@@ -4,7 +4,7 @@ import { Deep, Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Field, Icon, Pill, Round } from "parts.slint";
 import { Home, Shelves } from "home.slint";
-import { CardGrid, CardList, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs } from "library.slint";
+import { CardGrid, CardList, CoverBack, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs } from "library.slint";
 import { CoverDialog, LyricsDialog, OldLikesDialog,
     AddonDialog, CrashDialog, EditDialog, InfoDialog, PlaylistDialog, RenameDialog, SameDialog, ShareDialog, UpdateDialog, WelcomeDialog, YouTubeDeleteDialog
 } from "dialogs.slint";
@@ -162,6 +162,9 @@ export component MainWindow inherits Window {
             if (e.text == Key.RightArrow) { App.seek-by(5); return accept; }
             if (e.text == Key.LeftArrow) { App.seek-by(-5); return accept; }
             return reject;
+        }
+        if App.page == "list" && App.list-covered: CoverBack {
+            x: 0; y: 0; width: 100%; height: 100%; across: 88px + clamp((root.width - 88px) * 0.38, 270px, 560px) + 70px;
         }
         // Placed by hand, so the window's size never depends on what's in it.
         main := Rectangle {

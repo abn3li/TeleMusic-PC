@@ -2,7 +2,7 @@
 import { App, Card } from "state.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { CardItem, CardMenu, Cover, Icon, Field, FittedText, Heading, IconButton, Pill, Round, SongItem, Title } from "parts.slint";
+import { CardItem, CardMenu, Cover, Icon, Field, FittedText, Heading, IconButton, Pill, Round, Scene, Sharp, SongItem, Title } from "parts.slint";
 import { ListView } from "std-widgets.slint";
 
 // Every page but Home starts with one of these.
@@ -189,43 +189,53 @@ export component Songs inherits Rectangle {
     }
 }
 
+// Behind an album's or playlist's page, the sidebar too: its cover, running into the page's colour.
+export component CoverBack inherits Rectangle {
+    in property <length> across;             // where the cover has gone
+    private property <length> size: max(root.across, root.height * 0.86);
+    clip: true;
+    Rectangle {
+        x: 0; y: 0; width: root.across; height: root.size; clip: true;
+        // A little short of the shades over it, or its edge shows as a line.
+        Rectangle {
+            x: 0; y: 0; width: parent.width - 3px; height: parent.height - 3px; clip: true;
+            Scene { x: (parent.width - self.width) / 2; y: 0; width: root.size; height: root.size; art: App.list-art; }
+        }
+        Rectangle { background: @linear-gradient(90deg, Theme.ground.with-alpha(0.78) 0%, Theme.ground.with-alpha(0.5) 11%, Theme.ground.with-alpha(0) 30%, Theme.ground.with-alpha(0) 52%, Theme.ground 99%); }
+        Rectangle { background: @linear-gradient(0deg, Theme.ground 0%, Theme.ground.with-alpha(0.95) 24%, Theme.ground.with-alpha(0) 64%); }
+    }
+}
+
 // An album, a playlist, an artist of the library: the cover on one side, the songs on the other.
 export component CoverPage inherits Rectangle {
-    private property <length> column: clamp(root.width * 0.36, 220px, max(400px, root.height * 0.45));
-    private property <length> side: min(root.column, max(120px, root.height - 92px - App.foot - 186px));
-    VerticalLayout {
-        x: 24px; y: 92px; width: root.column; alignment: start;
-        HorizontalLayout {
-            alignment: start;
-            Rectangle {
-                width: root.side; height: root.side;
-                border-radius: App.round-art ? root.side / 2 : Theme.big; background: Theme.card;
-                drop-shadow-blur: 24px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000059;
-                Cover {
-                    width: 100%; height: 100%; pixels: 720; art: App.list-art;
-                    icon: App.list-art == "" ? "playlist" : ""; border-radius: parent.border-radius;
-                }
-            }
-        }
-        Rectangle { height: 20px; }
-        if App.list-kind != "": Text { text: App.list-kind; font-size: 14px; font-weight: 600; color: Theme.second; }
-        FittedText { width: root.column; text: App.list-title; largest: 40px; smallest: 17px; ink: Theme.ink; }
-        if App.list-subtitle != "": Text {
-            text: App.list-subtitle; overflow: elide; font-size: 15px; color: Theme.second;
+    private property <length> column: clamp(root.width * 0.38, 270px, 560px);
+    private property <length> sharp: min(min(root.column - 40px, 360px), words.y - 92px - 22px);
+    if root.sharp > 90px: Sharp {
+        icon: App.list-art == "" ? "playlist" : "";
+        x: 24px; y: words.y - self.height - 22px; width: root.sharp; height: root.sharp; art: App.list-art;
+        border-radius: App.round-art ? self.width / 2 : Theme.big;
+    }
+    words := VerticalLayout {
+        x: 24px; y: root.height - App.foot - self.preferred-height - 18px; width: root.column - 24px; alignment: start; spacing: 2px;
+        if App.list-kind != "": Text { text: App.list-kind; font-size: 14px; font-weight: 600; color: Theme.ink; }
+        FittedText { width: root.column - 24px; text: App.list-title; largest: 60px; smallest: 24px; ink: Theme.ink; }
+        Text {
+            text: App.list-subtitle == "" ? App.list-length : App.list-length == "" ? App.list-subtitle : App.list-subtitle + ", " + App.list-length;
+            overflow: elide; font-size: 15px; font-weight: 500; color: Theme.second;
         }
         HorizontalLayout {
-            padding-top: 16px; spacing: 10px; alignment: start;
+            padding-top: 18px; spacing: 10px; alignment: start;
             if App.songs.length > 0: Pill {
-                height: 44px; text: "Play"; d: Icons.play; on: true;
+                height: 48px; text: "Play"; d: Icons.play; on: true;
                 clicked => { App.play-all(false); }
             }
-            if App.songs.length > 0: Round { d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
+            if App.songs.length > 0: Round { size: 48px; base: Theme.ink.with-alpha(0.12); over: Theme.ink.with-alpha(0.2); d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
             if App.songs.length > 0: Round {
-                d: Icons.download; label: "Download all";
+                size: 48px; base: Theme.ink.with-alpha(0.12); over: Theme.ink.with-alpha(0.2); d: Icons.download; label: "Download all";
                 clicked => { App.download-all(); }
             }
             more := ContextMenuArea {
-                width: App.yt-saving != "" || App.yt-own || App.list-playlist != 0 ? 44px : 0px; height: 44px;
+                width: App.yt-saving != "" || App.yt-own || App.list-playlist != 0 ? 48px : 0px; height: 48px;
                 Menu {
                     if App.yt-saving != "": MenuItem { title: App.yt-saving; activated => { App.yt-save(); } }
                     if App.yt-own: MenuItem { title: "Rename..."; activated => { App.dialog = "yt-rename"; } }
@@ -240,20 +250,22 @@ export component CoverPage inherits Rectangle {
                     }
                 }
                 if self.width > 0px: Round {
-                    d: Icons.more; label: "More";
+                    size: 48px; base: Theme.ink.with-alpha(0.12); over: Theme.ink.with-alpha(0.2); d: Icons.more; label: "More";
                     clicked => { more.show({ x: 0px, y: 48px }); }
                 }
             }
         }
     }
     Rectangle {
-        x: root.column + 54px; y: 92px; width: root.width - self.x; height: root.height - self.y;
-        Heading { x: 16px; y: 0; height: 30px; text: "Songs"; }
-        Text {
-            x: parent.width - self.width - 40px; y: 0; height: 30px; text: App.list-length;
-            font-size: 14px; color: Theme.second; vertical-alignment: center;
+        x: root.column + 40px; y: 40px; width: root.width - self.x; height: root.height - self.y;
+        Heading { x: 8px; y: 0; height: 44px; text: "Songs"; }
+        Field {
+            x: parent.width - self.width - 40px; y: 0; width: min(230px, parent.width * 0.5); height: 42px; border-radius: Theme.pill;
+            background: Theme.ink.with-alpha(0.08); d: Icons.search; placeholder: "Find a song";
+            accepted(t) => { App.filter(t); }
+            changed text => { App.filter(self.text); }
         }
-        Songs { y: 44px; width: 100%; height: parent.height - 44px; inset: 0px; edge: 24px; }
+        Songs { y: 60px; width: 100%; height: parent.height - 60px; inset: 0px; edge: 24px; }
     }
 }
 

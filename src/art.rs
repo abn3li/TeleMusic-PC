@@ -14,7 +14,23 @@ const MOST: usize = 20 << 20;
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
+/// From this size on a cover isn't stretched: how big it comes says how good it is.
+const LARGE: u32 = 900;
+/// Before an address: the cover's colours only, blurred.
+const SOFT: &str = "soft:";
+
 pub async fn load(http: &reqwest::Client, cache: &Path, url: &str, size: u32) -> Result<Pixels> {
+    if let Some(url) = url.strip_prefix(SOFT) {
+        let small = Box::pin(load(http, cache, url, 64)).await?;
+        return tokio::task::spawn_blocking(move || soft(&small).context("not a picture")).await?;
+    }
+    // Google has its covers in larger sizes than the lists are given.
+    if size >= LARGE
+        && let Some((base, _)) = url.rsplit_once("=w544-h544")
+        && let Ok(p) = Box::pin(load(http, cache, &format!("{base}=w1200-h1200-l90-rj"), size)).await
+    {
+        return Ok(p);
+    }
     let bytes = if let Some(path) = url.strip_prefix("tag:") {
         let path = path.to_owned();
         tokio::task::spawn_blocking(move || embedded(Path::new(&path))).await??
@@ -36,6 +52,7 @@ pub async fn load(http: &reqwest::Client, cache: &Path, url: &str, size: u32) ->
         // Cut to a square: video covers are wide.
         let side = picture.width().min(picture.height());
         let square = picture.crop_imm((picture.width() - side) / 2, (picture.height() - side) / 2, side, side);
+        let size = if size >= LARGE { size.min(side) } else { size };
         Ok(pixels(square.resize_exact(size, size, image::imageops::FilterType::Triangle).to_rgba8()))
     })
     .await?
@@ -60,6 +77,13 @@ pub fn kept(cache: &Path, url: &str) -> std::path::PathBuf {
 
 fn pixels(p: image::RgbaImage) -> Pixels {
     SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height())
+}
+
+/// The cover blurred until only its colours are left.
+fn soft(cover: &Pixels) -> Option<Pixels> {
+    let p = image::RgbaImage::from_raw(cover.width(), cover.height(), cover.as_bytes().to_vec())?;
+    let soft = image::imageops::blur(&p, 6.0);
+    Some(pixels(image::imageops::resize(&soft, 512, 512, image::imageops::FilterType::CatmullRom)))
 }
 
 /// A soft, darkened picture in the cover's colours, for behind the player.
