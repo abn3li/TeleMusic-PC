@@ -1,5 +1,5 @@
 // The windows themselves: the sidebar, the page in the middle, the player's bar, and the keys.
-import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
+import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Pick, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
 import { Deep, Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Field, Icon, Pill, Round } from "parts.slint";
@@ -12,7 +12,7 @@ import { NowPlaying, PlayerBar } from "player.slint";
 import { Settings } from "settings.slint";
 import { Spinner, Palette } from "std-widgets.slint";
 
-export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact }
+export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact, Pick }
 
 component NavItem inherits Rectangle {
     in property <string> text;

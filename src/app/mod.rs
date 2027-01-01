@@ -149,6 +149,10 @@ pub struct Core {
     pub discover: Vec<Shelf>,
     pub discover_ids: Vec<Vec<i64>>,
     pub quick: Vec<i64>,
+    /// The large cards on Home.
+    pub picks: Vec<crate::Pick>,
+    /// The playlists of each mood opened on Home, by its params.
+    pub mood_lists: HashMap<String, Vec<crate::Card>>,
     /// Searching the library, not YouTube.
     pub search_library: bool,
     pub library_kind: String,
@@ -296,6 +300,8 @@ impl Core {
             kind: Kind::Songs,
             all_rows: vec![],
             shelves: vec![],
+            picks: vec![],
+            mood_lists: HashMap::new(),
             home: vec![],
             home_ids: vec![],
             discover: vec![],

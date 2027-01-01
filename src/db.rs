@@ -288,6 +288,21 @@ impl Db {
         Ok(ids.into_iter().filter_map(|id| self.song(id)).collect())
     }
 
+    /// Library songs not played for a month, and liked ones never played. The order changes by the day.
+    pub fn forgotten(&self, most: i64) -> Result<Vec<Song>> {
+        let day = 24 * 60 * 60 * 1000;
+        let ids: Vec<i64> = self
+            .0
+            .prepare(
+                "SELECT id FROM songs WHERE in_library=1
+                 AND (last_played BETWEEN 1 AND ?1 OR (last_played=0 AND liked=1))
+                 ORDER BY (id * 7919 + ?2) % 1009, id LIMIT ?3",
+            )?
+            .query_map([now() - 30 * day, now() / day, most], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids.into_iter().filter_map(|id| self.song(id)).collect())
+    }
+
     /// Takes the song out of the library. The file on disk is the caller's to remove.
     pub fn remove(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM songs WHERE id=?1", [id])?;

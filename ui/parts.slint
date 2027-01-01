@@ -1,5 +1,5 @@
 // Pieces used all over: buttons, covers, fields, headings, a song's row and an album's card.
-import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
+import { App, Card, Chat, Fact, LyricLine, Mood, MoodGroup, Pick, Playlist, Shelf, SongRow, ThemeRow } from "state.slint";
 import { Deep, Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 
@@ -233,7 +233,7 @@ export component Field inherits Rectangle {
     }
 }
 
-export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact }
+export { App, Theme, Deep, ThemeRow, SongRow, Card, Shelf, LyricLine, Playlist, Chat, Mood, MoodGroup, Fact, Pick }
 
 export component Title inherits Text {
     font-family: Theme.wide; font-size: 38px; font-weight: 700; color: Theme.ink; overflow: elide;

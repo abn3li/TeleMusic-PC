@@ -404,7 +404,36 @@ pub async fn search_cards(http: &reqwest::Client, query: &str, kind: Kind) -> Re
     Ok(all(&r, "musicResponsiveListItemRenderer").into_iter().filter_map(row_card).collect())
 }
 
+/// Home as YouTube Music lays it out, with songs first and new releases right after them.
 pub async fn home(http: &reqwest::Client) -> Result<Vec<Shelf>> {
+    let (home, new) = tokio::join!(home_feed(http), post(http, "browse", json!({"browseId": NEW_RELEASES})));
+    let new = new.ok().and_then(|v| new_releases(&v, "New releases"));
+    Ok(arranged(home?, new))
+}
+
+fn arranged(mut shelves: Vec<Shelf>, new: Option<Shelf>) -> Vec<Shelf> {
+    let songs = shelves.iter().position(|s| s.cards.is_empty());
+    if let Some(at) = songs {
+        shelves[..=at].rotate_right(1);
+    }
+    // An account's Home can have the shelf already.
+    let own = shelves.iter().position(|s| s.title.eq_ignore_ascii_case("New releases"));
+    let new = own.map(|at| shelves.remove(at)).or(new);
+    if let Some(new) = new {
+        let after = usize::from(shelves.first().is_some_and(|s| s.cards.is_empty()));
+        shelves.insert(after, new);
+    }
+    shelves
+}
+
+const NEW_RELEASES: &str = "FEmusic_new_releases_albums";
+
+fn new_releases(v: &Value, title: &str) -> Option<Shelf> {
+    let cards: Vec<Card> = all(v, "musicTwoRowItemRenderer").into_iter().filter_map(tile_card).take(30).collect();
+    (!cards.is_empty()).then(|| Shelf { title: title.into(), cards, ..Shelf::default() })
+}
+
+async fn home_feed(http: &reqwest::Client) -> Result<Vec<Shelf>> {
     let mut r = post(http, "browse", json!({"browseId": "FEmusic_home"})).await?;
     let mut shelves = shelves_in(&r);
     // Signed out, the first page is short; the next ones carry the rest.
@@ -441,16 +470,13 @@ fn moods_in(v: &Value) -> Vec<(String, Vec<Mood>)> {
 /// New albums, then what the charts hold.
 pub async fn discover(http: &reqwest::Client) -> Result<Vec<Shelf>> {
     let ask = |id: &'static str| post(http, "browse", json!({"browseId": id}));
-    let (new, charts) = tokio::join!(ask("FEmusic_new_releases_albums"), ask("FEmusic_charts"));
+    let (new, charts) = tokio::join!(ask(NEW_RELEASES), ask("FEmusic_charts"));
     if let (Err(e), Err(_)) = (&new, &charts) {
         bail!("{e}");
     }
     let mut out = vec![];
     if let Ok(v) = new {
-        let cards: Vec<Card> = all(&v, "musicTwoRowItemRenderer").into_iter().filter_map(tile_card).take(30).collect();
-        if !cards.is_empty() {
-            out.push(Shelf { title: "New albums and singles".into(), songs: vec![], cards, hides: HashMap::new() });
-        }
+        out.extend(new_releases(&v, "New albums and singles"));
     }
     if let Ok(v) = charts {
         for mut s in shelves_in(&v) {
@@ -1267,6 +1293,26 @@ mod tests {
         };
         assert_eq!(shelves_in(&page(tile(menu)))[0].hides["v"], "T");
         assert!(shelves_in(&page(tile(json!({}))))[0].hides.is_empty());
+    }
+
+    #[test]
+    fn home_opens_with_songs_then_new_releases() {
+        let songs = |t: &str| Shelf { title: t.into(), songs: vec![NewSong::default()], ..Shelf::default() };
+        let cards = |t: &str| Shelf { title: t.into(), cards: vec![Card::default()], ..Shelf::default() };
+        let titles = |s: Vec<Shelf>| s.into_iter().map(|s| s.title).collect::<Vec<_>>();
+        let feed = || vec![cards("Albums"), songs("Quick picks"), cards("Mixes")];
+        assert_eq!(
+            titles(arranged(feed(), Some(cards("New releases")))),
+            ["Quick picks", "New releases", "Albums", "Mixes"]
+        );
+        // The account's own shelf is moved, not doubled.
+        let own = [feed(), vec![cards("New Releases")]].concat();
+        assert_eq!(
+            titles(arranged(own, Some(cards("New releases")))),
+            ["Quick picks", "New Releases", "Albums", "Mixes"]
+        );
+        assert_eq!(titles(arranged(vec![cards("A")], Some(cards("New releases")))), ["New releases", "A"]);
+        assert_eq!(titles(arranged(feed(), None)), ["Quick picks", "Albums", "Mixes"]);
     }
 
     #[test]

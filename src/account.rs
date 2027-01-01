@@ -412,7 +412,7 @@ impl Core {
         self.account.library = Default::default();
         self.show_yt_playlists();
         self.account.asked = None;
-        (self.home, self.home_ids) = (vec![], vec![]);
+        (self.home, self.home_ids, self.picks) = (vec![], vec![], vec![]);
         self.show_account();
         if !matches!(self.view, View::Settings(_)) {
             self.show();

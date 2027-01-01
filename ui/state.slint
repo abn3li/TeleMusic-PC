@@ -10,6 +10,8 @@ export struct Card {
     pinned: bool, hide: bool
 }
 export struct Shelf { title: string, songs: [SongRow], cards: [Card] }
+// A large card on Home: a song when `song` isn't 0, else what `card` opens.
+export struct Pick { label: string, title: string, subtitle: string, art: string, song: int, card: Card }
 export struct LyricSource { name: string, note: string, on: bool }
 export struct SpotifyRow { name: string, count: string }
 export struct LyricWord { text: string, from: int, to: int }
@@ -282,11 +284,17 @@ export global App {
     in property <color> tint: #26262B;       // the playing song's cover
     in property <color> page-tint: #00000000;
     in property <string> section;            // of the settings page
-    in property <string> greeting;
-    in property <string> today;
+    in property <[Pick]> picks;
+    callback play-pick(int);                 // a song's id
     in property <[string]> mix-arts;         // three covers, or none while little was played
-    in property <string> mix-names;
+    in property <[string]> forgotten-arts;
     callback play-mix();
+    callback play-forgotten();
+    in property <[Card]> top-artists;
+    in property <Mood> mood;                 // picked on Home, or one without a title
+    in property <[Card]> mood-cards;
+    in property <bool> mood-failed;
+    callback pick-mood(Mood);
     in property <[SongRow]> quick;
     in property <[Mood]> moods;
     in property <[MoodGroup]> mood-groups;

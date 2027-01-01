@@ -1,5 +1,5 @@
 // Home and Discover.
-import { App, Mood, Shelf, SongRow } from "state.slint";
+import { App, Card, Mood, Pick, Shelf, SongRow } from "state.slint";
 import { Deep, Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { CardItem, Cover, Heading, Icon, Pill, Round, SongItem, Title } from "parts.slint";
@@ -19,18 +19,67 @@ export component MoodTile inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { App.open-mood(root.mood); } }
 }
 
+// Words that lead somewhere, beside a heading.
+component Link inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: words.preferred-width + 20px; height: 40px;
+    accessible-role: button; accessible-label: root.text; accessible-action-default => { root.clicked(); }
+    words := Text {
+        width: 100%; horizontal-alignment: right; text: root.text; font-size: 14px; font-weight: 700; color: Theme.act; vertical-alignment: center;
+        opacity: touch.pressed ? 0.6 : touch.has-hover ? 0.8 : 1;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A cover that fills its place, with the name over its darkened foot.
+component Tall inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    in property <string> art;
+    in property <bool> shows-play;           // always, not only under the pointer
+    callback clicked();
+    accessible-role: button; accessible-label: root.title + ", " + root.note;
+    accessible-action-default => { root.clicked(); }
+    Cover { width: 100%; height: 100%; border-radius: Theme.big * 0.7; pixels: 560; art: root.art; }
+    Rectangle {
+        border-radius: Theme.big * 0.7; border-width: 1px; border-color: Theme.ink.with-alpha(0.1);
+        background: @linear-gradient(180deg, #00000000 45%, #000000D0 100%);
+    }
+    if touch.has-hover || root.shows-play: Rectangle {
+        x: parent.width - 64px; y: parent.height - (root.shows-play ? 64px : 116px); width: 48px; height: 48px; border-radius: 24px;
+        background: white;
+        Icon { d: Icons.play; size: 19px; tint: #17171b; }
+    }
+    VerticalLayout {
+        x: 17px; y: parent.height - self.height - 15px; height: self.preferred-height; spacing: 2px;
+        width: parent.width - (root.shows-play ? 90px : 34px);
+        Text { text: root.title; overflow: elide; font-size: 16px; font-weight: 700; color: white; }
+        Text { text: root.note; overflow: elide; font-size: 13px; color: #FFFFFFC4; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // One titled row of songs or covers, moved with its arrows.
 export component Rail inherits VerticalLayout {
     in property <Shelf> shelf;
+    in property <bool> lead;                 // the first song large, the rest beside it
     callback play(int);
+    private property <bool> led: root.lead && root.songs && root.shelf.songs.length > 4;
+    private property <int> first: root.led ? 1 : 0; // songs before the columns
+    private property <length> pitch: root.led ? 74px : 62px;
+    private property <length> from: root.led ? 324px : 16px; // where the columns begin
+    private property <int> columns: max(1, floor((root.width - root.from - 40px) / 330px));
+    private property <length> step: (root.width - root.from - 32px) / root.columns;
     private property <bool> songs: root.shelf.songs.length > 0 && root.shelf.cards.length == 0;
-    private property <length> long: root.songs ? ceil(root.shelf.songs.length / 4) * 380px + 56px
+    private property <length> long: root.songs ? root.from + ceil((root.shelf.songs.length - root.first) / 4) * root.step + 32px
         : (root.shelf.songs.length + root.shelf.cards.length) * 184px + 46px;
     private property <length> last: min(0px, row.width - root.long);
     spacing: 16px;
     HorizontalLayout {
         padding-left: 24px; padding-right: 40px; spacing: 8px;
         Heading { text: root.shelf.title; horizontal-stretch: 1; min-width: 0; preferred-width: 0; min-height: 40px; }
+        if root.led: Link { text: "Play all"; clicked => { root.play(0); } }
         if root.last < 0px: Round {
             size: 40px; d: Icons.left; label: "Back"; enabled: row.content-x < 0px;
             clicked => { row.content-x = min(0px, row.content-x + row.width * 0.8); }
@@ -41,179 +90,224 @@ export component Rail inherits VerticalLayout {
         }
     }
     row := Flickable {
-        height: root.songs ? min(4, root.shelf.songs.length) * 62px : 226px;
+        height: root.led ? 282px : root.songs ? min(4, root.shelf.songs.length) * 62px : 226px;
         content-width: max(self.width, root.long);
         animate content-x { duration: 380ms; easing: cubic-bezier(0.25, 0.8, 0.3, 1); }
         // Songs four to a column, like the phone app.
         if root.songs: Rectangle {
-            for s[i] in root.shelf.songs: SongItem {
-                x: 16px + floor(i / 4) * 380px; y: mod(i, 4) * 62px; width: 370px;
-                song: s;
-                play => { root.play(i); }
+            if root.led: Tall {
+                x: 24px; y: 0; width: 282px; height: 282px;
+                title: root.shelf.songs[0].title; note: root.shelf.songs[0].artist; art: root.shelf.songs[0].art;
+                shows-play: true; clicked => { root.play(0); }
+            }
+            for s[i] in root.shelf.songs: Rectangle {
+                private property <int> at: i - root.first;
+                x: root.from + floor(self.at / 4) * root.step; y: mod(self.at, 4) * root.pitch; width: root.step - 10px; height: 60px;
+                if self.at >= 0: SongItem { width: 100%; song: s; play => { root.play(i); } }
             }
         }
         if !root.songs: Rectangle {
             for c[i] in root.shelf.cards: CardItem { x: 24px + i * 184px; y: 0; card: c; }
         }
+        // Covers melt into the page where more of them follow.
+        if !root.songs && row.content-x > root.last + 1px: Rectangle {
+            x: row.width - 90px - row.content-x; y: 0; width: 90px; height: 226px;
+            background: @linear-gradient(90deg, Theme.ground.with-alpha(0) 0%, Theme.ground 100%);
+        }
     }
 }
 
-export component Tile inherits Rectangle {
+// A song played lately, by its cover.
+component Again inherits Rectangle {
+    in property <SongRow> song;
+    callback play();
+    height: self.width + 50px;
+    accessible-role: button; accessible-label: root.song.title + ", " + root.song.artist;
+    accessible-action-default => { root.play(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.play(); } }
+    Rectangle {
+        y: touch.has-hover ? -4px : 0px; width: root.width; height: root.width; border-radius: Theme.r; background: Theme.raised;
+        drop-shadow-blur: 26px; drop-shadow-offset-y: 10px; drop-shadow-color: touch.has-hover ? #00000060 : transparent;
+        animate y { duration: 180ms; easing: ease-out; }
+        Cover { width: 100%; height: 100%; border-radius: parent.border-radius; pixels: 400; art: root.song.art; }
+        if touch.has-hover: Rectangle {
+            x: parent.width - 54px; y: parent.height - 54px; width: 44px; height: 44px; border-radius: 22px; background: white;
+            Icon { d: Icons.play; size: 18px; tint: #17171b; }
+        }
+    }
+    Text { x: 0; y: root.width + 10px; width: 100%; text: root.song.title; overflow: elide; font-size: 14px; font-weight: 700; color: Theme.ink; }
+    Text { x: 0; y: root.width + 31px; width: 100%; text: root.song.artist; overflow: elide; font-size: 13px; color: Theme.second; }
+}
+
+// Songs of your own put together, with three of their covers.
+component MixTile inherits Rectangle {
     in property <string> title;
     in property <string> note;
-    in property <string> d;
+    in property <[string]> arts;
     in property <color> hue;
     callback clicked();
-    height: 72px; border-radius: Theme.r; background: touch.has-hover ? Theme.raised : Theme.card;
     accessible-role: button; accessible-label: root.title; accessible-action-default => { root.clicked(); }
+    border-radius: Theme.r; clip: true;
+    background: @linear-gradient(120deg, root.hue.mix(Theme.ground, 0.5) 0%, root.hue.mix(Theme.ground, 0.18) 100%);
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    HorizontalLayout {
-        padding: 12px; spacing: 14px;
-        Rectangle {
-            width: 48px; height: 48px; border-radius: min(13px, Theme.r); background: Theme.raised;
-            Icon { d: root.d; tint: root.hue; size: 22px; }
-        }
-        VerticalLayout {
-            alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0; preferred-width: 0;
-            Text { text: root.title; overflow: elide; font-size: 15px; font-weight: 700; color: Theme.ink; }
-            Text { text: root.note; overflow: elide; font-size: 13px; color: Theme.second; }
-        }
+    for p[i] in [{ x: 0.88, a: 9deg }, { x: 0.7, a: 2deg }, { x: 0.52, a: -6deg }]: Rectangle {
+        private property <length> size: root.height * 0.68;
+        x: root.width * p.x - self.size * 0.62; y: root.height * (0.24 + i * 0.05) - (touch.has-hover ? 6px : 0px);
+        width: self.size; height: self.size; transform-rotation: p.a; border-radius: Theme.r * 0.8; background: Theme.raised;
+        drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000066;
+        animate y { duration: 220ms; easing: ease-out; }
+        Cover { width: 100%; height: 100%; border-radius: parent.border-radius; pixels: 260; art: root.arts[i]; }
     }
-}
-
-export component MixCard inherits Rectangle {
-    private property <bool> pictured: root.width > 420px;
-    border-radius: Theme.big; background: Theme.card; clip: true;
-    if root.pictured: Rectangle {
-        x: parent.width - 324px; width: 324px; height: 212px;
-        for p[i] in [{ x: 10px, y: 44px, a: -9deg }, { x: 80px, y: 30px, a: -2deg }, { x: 156px, y: 42px, a: 7deg }]: Rectangle {
-            x: p.x; y: p.y; width: 136px; height: 136px; transform-rotation: p.a;
-            border-radius: min(16px, Theme.r); background: Theme.raised;
-            drop-shadow-blur: 26px; drop-shadow-offset-y: 10px; drop-shadow-color: #00000059;
-            Cover {
-                width: 100%; height: 100%; border-radius: parent.border-radius; pixels: 272;
-                art: App.mix-arts[i];
-            }
-        }
-    }
-    VerticalLayout {
-        padding: 26px; padding-top: 24px; padding-bottom: 24px; spacing: 4px; alignment: start;
-        Text { text: "From what you play most"; font-size: 13px; font-weight: 600; color: Theme.second; }
-        Text { text: "Your mix"; font-family: Theme.wide; font-size: 26px; font-weight: 700; color: Theme.ink; }
-        Text {
-            width: root.width - (root.pictured ? 340px : 52px); text: App.mix-names;
-            overflow: elide; font-size: 14px; color: Theme.second;
-        }
-    }
-    Pill {
-        x: 26px; y: parent.height - 68px; height: 44px; text: "Play"; d: Icons.play; on: true;
-        clicked => { App.play-mix(); }
-    }
-}
-
-export component NowCard inherits Rectangle {
-    // Where the music stopped, or the last song played.
-    private property <bool> on-now: App.current.id != 0;
-    private property <SongRow> last: root.on-now ? App.current : App.quick[0];
-    private property <length> pic: min(300px, root.width * 0.55);
-    border-radius: Theme.big; background: Deep.ground; clip: true;
-    Cover {
-        x: parent.width - root.pic; y: (parent.height - root.pic) * 0.45; width: root.pic;
-        height: max(root.pic, root.height); border-radius: 0px; pixels: 600; art: root.last.art;
-    }
+    Text { x: 20px; y: 18px; text: root.title; font-family: Theme.wide; font-size: 20px; font-weight: 700; color: Theme.ink; }
+    Text { x: 20px; y: 46px; text: root.note; font-size: 13px; color: Theme.ink.with-alpha(0.75); }
     Rectangle {
-        x: parent.width - root.pic - 1px; width: root.pic + 1px;
-        background: @linear-gradient(90deg, Deep.ground 0%, Deep.ground.with-alpha(0) 75%);
+        x: 20px; y: parent.height - 62px; width: 44px; height: 44px; border-radius: 22px; background: Theme.ink;
+        Icon { d: Icons.play; size: 18px; tint: Theme.ground; }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { if (root.on-now) { App.player-open = true; } } }
-    VerticalLayout {
-        padding: 26px; padding-top: 24px; padding-bottom: 24px; spacing: 4px; alignment: start;
-        HorizontalLayout {
-            spacing: 8px; alignment: start;
-            VerticalLayout { alignment: center; Icon { d: Icons.wave; size: 16px; tint: Deep.second; weight: 2.2; } }
-            Text {
-                text: App.playing ? "Playing now" : "Pick up where you left off"; font-size: 13px;
-                font-weight: 600; color: Deep.second;
+}
+
+// Large cards side by side, the next one's edge showing.
+component Picks inherits VerticalLayout {
+    in property <length> card;               // how wide one is
+    private property <length> step: root.card + 20px;
+    private property <length> last: min(0px, row.width - App.picks.length * root.step - 44px);
+    spacing: 8px;
+    HorizontalLayout {
+        padding-left: 24px; padding-right: 40px; spacing: 8px;
+        Heading { text: "Top Picks"; horizontal-stretch: 1; min-width: 0; preferred-width: 0; min-height: 40px; }
+        if root.last < 0px: Round {
+            size: 40px; d: Icons.left; label: "Back"; enabled: row.content-x < 0px;
+            clicked => { row.content-x = min(0px, row.content-x + 2 * root.step); }
+        }
+        if root.last < 0px: Round {
+            size: 40px; d: Icons.right; label: "More"; enabled: row.content-x > root.last;
+            clicked => { row.content-x = max(root.last, row.content-x - 2 * root.step); }
+        }
+    }
+    row := Flickable {
+        height: root.card * 1.3 + 26px;
+        content-width: max(self.width, App.picks.length * root.step + 44px);
+        animate content-x { duration: 380ms; easing: cubic-bezier(0.25, 0.8, 0.3, 1); }
+        for p[i] in App.picks: Rectangle {
+            x: 24px + i * root.step; y: 0; width: root.card; height: row.height;
+            Text { x: 2px; y: 0; width: parent.width - 4px; text: p.label; overflow: elide; font-size: 13px; color: Theme.second; }
+            Tall {
+                y: 26px; width: 100%; height: parent.height - 26px; title: p.title; note: p.subtitle; art: p.art;
+                clicked => { if (p.song != 0) { App.play-pick(p.song); } else { App.open-card(p.card); } }
             }
         }
+    }
+}
+
+// The picked mood's playlists.
+component MoodLists inherits VerticalLayout {
+    private property <int> n: max(3, floor((root.width - 46px) / 184px));
+    private property <length> step: (root.width - 46px) / root.n;
+    private property <int> shown: min(3 * root.n, App.mood-cards.length);
+    spacing: 16px;
+    HorizontalLayout {
+        padding-left: 24px; padding-right: 40px;
+        Heading { text: App.mood.title; horizontal-stretch: 1; min-width: 0; preferred-width: 0; min-height: 40px; }
+        if App.mood-cards.length > root.shown: Link { text: "Show all"; clicked => { App.open-mood(App.mood); } }
+    }
+    if App.mood-cards.length == 0: HorizontalLayout {
+        padding-left: 24px; padding-right: 40px;
         Text {
-            width: root.width - root.pic * 0.72 - 26px; text: root.last.title; overflow: elide;
-            font-family: Theme.wide; font-size: 26px; font-weight: 700; color: Deep.ink;
-        }
-        Text {
-            width: root.width - root.pic * 0.72 - 26px; text: root.last.artist; overflow: elide;
-            font-size: 14px; color: Deep.second;
+            text: App.mood-failed ? "Couldn't load " + App.mood.title + ". Check your connection and pick it again." : "Loading...";
+            wrap: word-wrap; font-size: 14px; color: Theme.second;
         }
     }
-    HorizontalLayout {
-        x: 26px; y: parent.height - 68px; height: 44px; spacing: 10px; alignment: start;
-        Pill { height: 44px; text: App.playing ? "Pause" : "Play"; night: true; d: App.playing ? Icons.pause : Icons.play; on: true; clicked => { if (root.on-now) { App.toggle-play(); } else { App.play-quick(0); } } }
-        // Only where it doesn't cover the picture.
-        if root.width - root.pic * 0.6 > 300px: Pill {
-            height: 44px; text: "Start radio"; d: Icons.wave; night: true;
-            clicked => { App.radio(root.last.id); }
+    if App.mood-cards.length > 0: Rectangle {
+        height: ceil(root.shown / root.n) * 240px - 14px;
+        for c[i] in App.mood-cards: Rectangle {
+            x: 24px + mod(i, root.n) * root.step; y: floor(i / root.n) * 240px; width: 166px; height: 226px;
+            if i < root.shown: CardItem { card: c; }
         }
     }
 }
 
 export component Home inherits Flickable {
     private property <length> inner: root.width - 64px;
-    private property <length> box: root.inner > 860px ? 320px : 250px;
-    private property <bool> mix: App.mix-arts.length == 3;
-    private property <bool> last: App.current.id != 0 || App.quick.length > 0;
-    private property <length> half: (root.inner - 18px) / 2;
-    private property <int> across: root.inner > 860px ? 4 : 2;
-    private property <length> step: (root.inner + 18px) / root.across;
+    // Covers across, so that they end where the page does.
+    private property <int> n: max(4, floor((root.inner + 20px) / 188px));
+    private property <length> cell: (root.inner + 20px) / root.n;
+    private property <int> mixes: (App.mix-arts.length == 3 ? 1 : 0) + (App.forgotten-arts.length == 3 ? 1 : 0);
     content-height: content.preferred-height;
     content := VerticalLayout {
-        width: root.width; padding-bottom: App.foot + 8px; alignment: start;
-        Rectangle {
-            height: 120px;
-            VerticalLayout {
-                x: 24px; y: 30px; width: root.inner - root.box - 20px; alignment: start; spacing: 2px;
-                Text { text: App.today; font-size: 14px; font-weight: 600; color: Theme.second; }
-                Title { text: App.greeting; font-size: root.inner > 860px ? 38px : 30px; }
-            }
+        width: root.width; padding-top: 34px; padding-bottom: App.foot + 8px; alignment: start;
+        HorizontalLayout {
+            padding-left: 24px; padding-right: 172px; spacing: 20px; height: 48px;
+            Title { text: "Home"; vertical-alignment: center; horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
             Rectangle {
-                x: parent.width - 40px - self.width; y: 48px; width: root.box; height: 46px;
-                border-radius: min(16px, Theme.r);
-                background: find.has-hover ? Theme.raised : Theme.card;
+                width: 260px; height: 44px; y: 2px; border-radius: Theme.pill; background: find.has-hover ? Theme.raised : Theme.card;
                 accessible-role: button; accessible-label: "Search";
                 accessible-action-default => { App.go("search"); }
                 find := TouchArea { mouse-cursor: pointer; clicked => { App.go("search"); } }
-                Icon { x: 16px; d: Icons.search; size: 18px; tint: Theme.second; }
-                Text { x: 45px; text: "Songs, albums, artists"; font-size: 14px; color: Theme.second; }
-                Rectangle {
-                    x: parent.width - self.width - 10px; width: 50px; height: 24px;
-                    border-radius: min(7px, Theme.s); background: Theme.raised;
-                    Text { text: "Ctrl K"; font-size: 12px; font-weight: 600; color: Theme.second; }
+                Icon { x: 15px; d: Icons.search; size: 17px; tint: Theme.second; }
+                Text { x: 42px; text: "Search"; font-size: 14px; color: Theme.second; }
+                Text { x: parent.width - self.width - 16px; text: "Ctrl K"; font-size: 12px; font-weight: 600; color: Theme.second; }
+            }
+        }
+        if App.moods.length > 0: Rectangle {
+            height: 72px;
+            chips := Flickable {
+                y: 20px; height: 40px; content-width: max(self.width, names.preferred-width);
+                names := HorizontalLayout {
+                    x: 0; width: self.preferred-width; padding-left: 24px; padding-right: 40px; spacing: 10px;
+                    for m in App.moods: Pill {
+                        text: m.title; on: App.mood.title == m.title; clicked => { App.pick-mood(m); }
+                    }
                 }
             }
-        }
-        if root.mix || root.last: Rectangle {
-            height: 212px;
-            if root.mix: MixCard { x: 24px; width: root.last ? root.half : root.inner; height: 100%; }
-            if root.last: NowCard {
-                x: root.mix ? 24px + root.half + 18px : 24px;
-                width: root.mix ? root.half : root.inner; height: 100%;
-            }
-        }
-        Rectangle {
-            height: (root.across == 4 ? 72px : 162px) + 18px + 30px;
-            for t[i] in [
-                { id: "liked", n: "Liked songs", s: App.count-liked == 1 ? "1 song" : App.count-liked + " songs", d: Icons.star, h: 3 },
-                { id: "telegram", n: "Telegram", s: App.count-telegram == 0 ? "From your chats" : App.count-telegram == 1 ? "1 song" : App.count-telegram + " songs", d: Icons.send, h: 7 },
-                { id: "downloads", n: "Downloads", s: App.count-downloads == 0 ? "Play without internet" : App.count-downloads == 1 ? "1 song" : App.count-downloads + " songs", d: Icons.download, h: 5 },
-                { id: "recent", n: "Recently played", s: "Your last 50", d: Icons.clock, h: 0 },
-            ]: Tile { x: 24px + mod(i, root.across) * root.step;
-            y: 18px + floor(i / root.across) * 90px; width: root.step - 18px; title: t.n; note: t.s;
-            d: t.d; hue: Theme.hues[t.h];
-            clicked => { App.go(t.id); }
+            if chips.content-width + chips.content-x > chips.width + 1px: Rectangle {
+                x: parent.width - 90px; y: 20px; width: 90px; height: 40px;
+                background: @linear-gradient(90deg, Theme.ground.with-alpha(0) 0%, Theme.ground 100%);
             }
         }
         VerticalLayout {
-            spacing: 30px;
-            for shelf[n] in App.shelves: Rail { shelf: shelf; play(i) => { App.play-shelf(n, i); } }
+            padding-top: 16px;
+            if App.mood.title != "": MoodLists { padding-bottom: 36px; }
+            if App.mood.title == "" && App.picks.length > 0: Picks {
+                card: clamp(root.height * 0.31, 190px, 270px); padding-bottom: 36px;
+            }
+            for shelf[n] in App.shelves: VerticalLayout {
+                if n < 2: Rail { padding-bottom: 36px; lead: true; shelf: shelf; play(i) => { App.play-shelf(n, i); } }
+            }
+            if App.quick.length > 0: VerticalLayout {
+                spacing: 16px; padding-bottom: 36px;
+                HorizontalLayout {
+                    padding-left: 24px; padding-right: 40px;
+                    Heading { text: "Recently Played"; horizontal-stretch: 1; min-width: 0; preferred-width: 0; min-height: 40px; }
+                    Link { text: "Show all"; clicked => { App.go("recent"); } }
+                }
+                Rectangle {
+                    height: root.cell + 30px;
+                    for s[i] in App.quick: Rectangle {
+                        x: 24px + i * root.cell; y: 0; width: root.cell - 20px; height: root.cell + 30px;
+                        if i < root.n: Again { y: 0; width: 100%; song: s; play => { App.play-quick(i); } }
+                    }
+                }
+            }
+            if root.mixes > 0: VerticalLayout {
+                spacing: 16px; padding-bottom: 36px;
+                HorizontalLayout { padding-left: 24px; Heading { text: "Made for You"; min-height: 40px; } }
+                HorizontalLayout {
+                    private property <length> each: min(420px, (root.inner - 20px) / 2);
+                    padding-left: 24px; spacing: 20px; alignment: start;
+                    if App.mix-arts.length == 3: MixTile {
+                        width: parent.each; height: 160px; title: "Daily Mix"; note: "Your most played";
+                        arts: App.mix-arts; hue: Theme.hues[0]; clicked => { App.play-mix(); }
+                    }
+                    if App.forgotten-arts.length == 3: MixTile {
+                        width: parent.each; height: 160px; title: "Rediscover"; note: "Not played in a while";
+                        arts: App.forgotten-arts; hue: Theme.hues[7]; clicked => { App.play-forgotten(); }
+                    }
+                }
+            }
+            if App.top-artists.length > 0: Rail { padding-bottom: 36px; shelf: { title: "Top Artists", songs: [], cards: App.top-artists }; }
+            for shelf[n] in App.shelves: VerticalLayout {
+                if n >= 2: Rail { padding-bottom: 36px; lead: true; shelf: shelf; play(i) => { App.play-shelf(n, i); } }
+            }
         }
     }
 }

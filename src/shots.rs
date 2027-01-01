@@ -301,6 +301,64 @@ fn stops(tour: &str) -> Vec<Stop> {
             (3, "small-player", |_| ()),
         ],
         // The design over the library in TELEMUSIC_DATA.
+        "polish" => vec![
+            (1, "", |c| {
+                if let Ok(t) = std::env::var("TELEMUSIC_THEME") {
+                    c.pick_theme(&t);
+                }
+                c.player.set_volume(0.0);
+                let ids: Vec<i64> =
+                    c.db.songs(crate::db::Filter::All, crate::db::Sort::Added).unwrap().iter().map(|s| s.id).collect();
+                c.play_list(ids, 0);
+            }),
+            (16, "", |c| {
+                if let Ok(name) = std::env::var("TELEMUSIC_COVER") {
+                    let songs = c.db.songs(Filter::All, Sort::Added).unwrap();
+                    let art = songs.iter().find(|s| s.title.starts_with(&name)).unwrap().art.clone();
+                    c.db.set_playlist_cover(1, &art).unwrap();
+                }
+                // YouTube gives songs only to an account; the library's stand in for them.
+                let songs = c.db.songs(Filter::All, Sort::Added).unwrap().into_iter().take(24);
+                let songs = songs.map(|s| crate::db::NewSong {
+                    key: s.key,
+                    title: s.title,
+                    artist: s.artist,
+                    album: s.album,
+                    duration: s.duration,
+                    art: s.art,
+                    ..Default::default()
+                });
+                let http = c.http.clone();
+                let mixes =
+                    crate::youtube::Shelf { title: "Song mixes".into(), songs: songs.collect(), ..Default::default() };
+                c.spawn(async move { crate::youtube::home(&http).await }, move |c, r| {
+                    let mut all = vec![mixes];
+                    all.extend(r.unwrap_or_default());
+                    if std::env::var("TELEMUSIC_THEME").as_deref() != Ok("latte") {
+                        c.take_home(all);
+                        c.show_feed();
+                    }
+                });
+                c.open(View::Home)
+            }),
+            (5, "p-home", |c| c.ui.window().set_size(slint::LogicalSize::new(1280.0, 2300.0))),
+            (4, "p-home-long", |c| {
+                c.ui.window().set_size(slint::LogicalSize::new(1280.0, 820.0));
+                if let Some(m) = c.app().get_moods().row_data(5) {
+                    c.pick_mood(m);
+                }
+            }),
+            (5, "p-mood", |c| {
+                c.pick_mood(c.app().get_mood());
+                c.open(View::Playlist(1))
+            }),
+            (5, "p-playlist", |c| {
+                c.ui.window().set_size(slint::LogicalSize::new(820.0, 560.0));
+                c.open(View::Home)
+            }),
+            (4, "p-small-home", |c| c.open(View::Playlist(1))),
+            (4, "p-small-playlist", |_| ()),
+        ],
         "design" => vec![
             (1, "", |c| {
                 if let Ok(t) = std::env::var("TELEMUSIC_THEME") {
