@@ -85,17 +85,32 @@ export component Pill inherits Rectangle {
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// The colours of the lists that fill themselves.
+export global Tone {
+    public pure function has(list: string) -> bool {
+        return list == "songs" || list == "liked" || list == "telegram" || list == "downloads";
+    }
+    public pure function high(list: string) -> color {
+        return list == "liked" ? #ff5f7e : list == "telegram" ? #2aa3df : list == "downloads" ? #2fb39a : #6a5cff;
+    }
+    public pure function low(list: string) -> color {
+        return list == "liked" ? #9c1f4a : list == "telegram" ? #1c4f7a : list == "downloads" ? #11604f : #2b1f8f;
+    }
+}
+
 export component Cover inherits Rectangle {
     in property <string> art;
     in property <int> pixels: 96;
     in property <string> icon;
-    private property <color> hue: Theme.hues[root.icon == "songs" ? 0 : root.icon == "liked" ? 2 : root.icon == "telegram" ? 7 : root.icon == "downloads" ? 5 : root.icon == "recent" ? 3 : 6];
+    private property <color> hue: Theme.hues[root.icon == "recent" ? 3 : 6];
     border-radius: Theme.s;
     clip: true;
     background: Theme.raised;
     if root.icon == "": Icon { d: Icons.note; tint: Theme.third; size: root.width * 0.42; }
     if root.icon != "": Rectangle {
-        background: @linear-gradient(145deg, root.hue.with-alpha(0.45), root.hue.with-alpha(0.14));
+        private property <bool> own: Tone.has(root.icon);
+        background: self.own ? @linear-gradient(145deg, Tone.high(root.icon), Tone.low(root.icon))
+            : @linear-gradient(145deg, root.hue.with-alpha(0.45), root.hue.with-alpha(0.14));
         Icon {
             d: root.icon == "songs" ? Icons.note
                 : root.icon == "liked" ? Icons.star
@@ -103,7 +118,7 @@ export component Cover inherits Rectangle {
                 : root.icon == "downloads" ? Icons.download
                 : root.icon == "recent" ? Icons.clock
                 : Icons.list;
-            tint: root.hue; size: root.width * 0.4;
+            tint: parent.own ? white : root.hue; size: root.width * 0.4;
         }
     }
     if root.art != "": Image {
@@ -275,7 +290,8 @@ export component SongItem inherits Rectangle {
     callback play();
     private property <bool> hover: touch.has-hover || over.has-hover || root.on-star || more.over;
     private property <bool> on-star;
-    private property <bool> now: App.current.id == root.song.id && root.song.id != 0;
+    private property <bool> now: root.song.id != 0
+        && (App.current.id == root.song.id || (App.current-there == root.song.id && root.queue-row < 0));
     private property <color> ink: root.night ? white : Theme.ink;
     private property <color> second: root.night ? #FFFFFFA6 : Theme.second;
     private property <color> third: root.night ? #FFFFFF73 : Theme.third;
@@ -431,6 +447,22 @@ export component SongItem inherits Rectangle {
             if root.show-album: Text {
                 text: root.song.album; overflow: elide; font-size: 13px; color: root.second;
                 vertical-alignment: center; horizontal-stretch: 2; min-width: 0; preferred-width: 0;
+            }
+            // Where a liked song comes from: both marks when it's in both places.
+            if !root.compact && App.nav == "liked" && App.page == "list" && root.queue-row < 0: HorizontalLayout {
+                width: 40px; spacing: 8px; alignment: end;
+                if root.song.source == "telegram" || (root.song.source == "youtube" && root.song.twin): VerticalLayout {
+                    alignment: center;
+                    Icon { d: Icons.send; size: 16px; tint: Tone.high("telegram"); }
+                }
+                if root.song.source == "file": VerticalLayout {
+                    alignment: center;
+                    Icon { d: Icons.folder; size: 16px; tint: root.third; }
+                }
+                if root.song.source == "youtube" || root.song.twin: VerticalLayout {
+                    alignment: center;
+                    Icon { d: Icons.play; size: 14px; tint: #ff3b5c; }
+                }
             }
             if !root.compact && (root.show-album || root.song.downloaded): VerticalLayout {
                 alignment: center; width: 16px;

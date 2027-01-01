@@ -19,6 +19,7 @@ mod importing;
 mod library;
 mod likes;
 mod now_playing;
+mod own;
 mod pages;
 mod playback;
 mod radio;
@@ -143,6 +144,10 @@ pub struct Core {
     pub query: String,
     pub kind: Kind,
     pub all_rows: Vec<Song>,
+    /// The shown songs that are on YouTube as well as where they come from.
+    pub in_both: HashSet<i64>,
+    /// The library's own songs that play where YouTube's were chosen, and those.
+    pub instead_of: HashMap<i64, i64>,
     pub shelves: Vec<Vec<i64>>,
     pub home: Vec<Shelf>,
     pub home_ids: Vec<Vec<i64>>,
@@ -156,6 +161,10 @@ pub struct Core {
     /// Searching the library, not YouTube.
     pub search_library: bool,
     pub library_kind: String,
+    /// Which of Liked Songs show: All, Telegram or YouTube.
+    pub liked_from: String,
+    /// Downloads shows the songs kept as they played.
+    pub cached_tab: bool,
     /// The place in `LIBRARY_SORTS`.
     pub library_sort: usize,
     /// The songs on the player's Similar page.
@@ -299,6 +308,8 @@ impl Core {
             query: String::new(),
             kind: Kind::Songs,
             all_rows: vec![],
+            in_both: HashSet::new(),
+            instead_of: HashMap::new(),
             shelves: vec![],
             picks: vec![],
             mood_lists: HashMap::new(),
@@ -308,7 +319,9 @@ impl Core {
             discover_ids: vec![],
             quick: vec![],
             search_library: false,
-            library_kind: "Albums".into(),
+            library_kind: "All".into(),
+            liked_from: "All".into(),
+            cached_tab: false,
             library_sort: 0,
             similar: vec![],
             selected: HashSet::new(),
@@ -402,9 +415,10 @@ impl Core {
         if let Some(folder) = self.db.setting("downloads_folder") {
             self.downloads = folder.into();
         }
+        self.liked_from = self.db.setting("liked_from").unwrap_or_else(|| "All".into());
         // With no albums yet, the library opens on its songs.
-        self.library_kind = self.db.setting("library_kind").unwrap_or_else(|| {
-            if self.db.groups("album").is_ok_and(|g| g.is_empty()) { "Songs" } else { "Albums" }.into()
+        self.library_kind = self.db.setting("library_tab").unwrap_or_else(|| {
+            if self.db.groups("album").is_ok_and(|g| g.is_empty()) { "Songs" } else { "All" }.into()
         });
         self.library_sort = self
             .db

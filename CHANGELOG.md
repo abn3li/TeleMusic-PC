@@ -8,6 +8,10 @@ Most of what the first beta was missing from TeleMusic for Android.
 - **Home**, laid out like the phone app's: moods to pick from, Top Picks, song mixes, new releases, Daily Mix, Rediscover and your top artists
 - **Black**: a new theme in the phone app's colours, and the one the app starts with. A theme you picked yourself stays
 - **Playlist and album pages** with a large, sharper cover over its own colours
+- **Library** in one place: All shows your playlists, albums and artists together, with Liked Songs, Telegram Songs and Downloads first
+- **Liked Songs** has your YouTube Music likes too, each song once, and can show only those from Telegram or YouTube
+- **Your own copy first**: a song picked from YouTube plays from Telegram or this PC when your library has it
+- **Downloads** also lists the songs kept as you played them
 - **Auto Upgrade**: with an addon that has lossless copies, a song starts at once with the original and goes over to the lossless copy while it plays, at the same moment of the song. The player shows how much of it has arrived. The next song's copy is made ready early, so it starts with it
 - **Songs instead of videos**: when a YouTube music video has a song version, that plays, so its length, lyrics and lossless copy fit. A copy of another length is compared by its sound, and used only when it's the same recording
 - **YouTube copies**: when Telegram can't play a song, the same one on YouTube Music plays. You can turn this off in Settings › Player

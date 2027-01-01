@@ -46,6 +46,7 @@ impl Core {
             "next" => {
                 let n = ids.len();
                 for id in ids {
+                    let id = self.own_first(vec![id], 0)[0];
                     if self.queue.play_next(id) {
                         self.start_current();
                     }

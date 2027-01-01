@@ -2,7 +2,7 @@
 import { App, Card } from "state.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { CardItem, CardMenu, Cover, Icon, Field, FittedText, Heading, IconButton, Pill, Round, Scene, Sharp, SongItem, Title } from "parts.slint";
+import { CardItem, CardMenu, Cover, Icon, Field, FittedText, Heading, IconButton, Pill, Round, Scene, Sharp, SongItem, Title, Tone } from "parts.slint";
 import { ListView } from "std-widgets.slint";
 
 // Every page but Home starts with one of these.
@@ -83,7 +83,9 @@ export component ShelfView inherits Rectangle {
     in-out property <int> at;
     private property <string> kind: App.library-kind;
     private property <int> pulled: min(root.at, root.cards.length - 1);
-    changed kind => { root.at = 3; row.content-x = 0; }
+    private property <int> first: root.kind == "All" || root.kind == "Playlists" ? 0 : 3;
+    init => { root.at = root.first; }
+    changed kind => { root.at = root.first; row.content-x = 0; }
     private property <length> tall: clamp(root.height - App.foot - 24px, 250px, clamp(root.width * 0.75, 250px, 860px));
     private property <length> side: root.tall - 124px;
     private property <length> open: root.side + 36px;
@@ -103,7 +105,7 @@ export component ShelfView inherits Rectangle {
         animate content-x { duration: 220ms; easing: ease-out; }
         for c[i] in root.cards: spine := Rectangle {
             private property <bool> out: root.pulled == i;
-            private property <color> shade: c.art == "" ? Theme.raised : App.shade(c.art, App.art-version);
+            private property <color> shade: c.art == "" ? (Tone.has(c.icon) ? Tone.low(c.icon) : Theme.raised) : App.shade(c.art, App.art-version);
             private property <color> base: self.shade.alpha == 0 ? Theme.raised : self.shade;
             private property <color> ink: Theme.deep(self.base) ? white : #17171b;
             x: 24px + i * 55px + (i > root.pulled ? root.open - 48px : 0px);
@@ -271,7 +273,7 @@ export component CoverPage inherits Rectangle {
 
 export component Tab inherits Rectangle {
     in property <string> text;
-    in property <int> count;
+    in property <int> count: -1;
     in property <bool> on;
     in property <bool> tight;
     callback clicked();
@@ -284,7 +286,7 @@ export component Tab inherits Rectangle {
             font-weight: 700; color: root.on || touch.has-hover ? Theme.ink : Theme.second;
             vertical-alignment: center;
         }
-        Text { text: root.count; font-size: 13px; font-weight: 600; color: Theme.second; vertical-alignment: center; }
+        if root.count >= 0: Text { text: root.count; font-size: 13px; font-weight: 600; color: Theme.second; vertical-alignment: center; }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -302,7 +304,14 @@ export component LibraryHead inherits VerticalLayout {
             alignment: center;
             Round { d: Icons.shuffle; label: "Shuffle"; clicked => { App.play-all(true); } }
         }
-        if !root.songs && App.library-kind == "Playlists": VerticalLayout {
+        if !root.songs: VerticalLayout {
+            alignment: center;
+            Round {
+                d: Icons.search; label: "Search Your Library";
+                clicked => { App.set-search-kind("My Library"); App.go("search"); }
+            }
+        }
+        if !root.songs && (App.library-kind == "All" || App.library-kind == "Playlists"): VerticalLayout {
             alignment: center;
             Pill {
                 height: 44px; text: "New playlist"; d: Icons.plus;
@@ -313,6 +322,10 @@ export component LibraryHead inherits VerticalLayout {
     HorizontalLayout {
         height: 70px; padding-top: 14px; padding-bottom: 12px; padding-left: 24px;
         padding-right: 40px; spacing: root.tight ? 18px : 30px;
+        Tab {
+            text: "All"; on: !root.songs && App.library-kind == "All"; tight: root.tight;
+            clicked => { App.set-library-kind("All"); }
+        }
         Tab {
             text: "Songs"; count: App.count-songs; on: root.songs; tight: root.tight;
             clicked => { App.set-library-kind("Songs"); }

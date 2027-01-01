@@ -1,7 +1,8 @@
 //! Likes that also go to the YouTube account. One made with no internet waits here until it can go.
 //! A Telegram song is looked for on YouTube Music first, and the user is asked when it isn't certain.
+use super::own::start_of;
 use super::rows::{clock, row};
-use super::{Core, with};
+use super::{Core, View, with};
 use crate::{
     App, account,
     addons::same_song,
@@ -9,7 +10,7 @@ use crate::{
     youtube,
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -26,6 +27,8 @@ pub struct State {
     pub telegram: bool,
     /// A like taken back here is taken back there.
     pub take_back: bool,
+    /// Goes up with every like made or taken back here.
+    pub changes: u64,
     /// (song, liked), the oldest first.
     waiting: VecDeque<(i64, bool)>,
     sending: bool,
@@ -69,6 +72,32 @@ fn pick(song: &Song, found: &[NewSong]) -> Match {
             || near(f) && same_song(&song.title, "one", &f.title, "one")
     });
     maybe.map_or(Match::None, Match::Maybe)
+}
+
+/// One row for a song liked here and on YouTube, and the ids of those that are in both places.
+fn merged(mut songs: Vec<Song>, known: &HashMap<i64, String>) -> (Vec<Song>, HashSet<i64>) {
+    let there = || songs.iter().filter(|s| s.source == Source::YouTube);
+    let keys: HashSet<&str> = there().map(|s| s.key.as_str()).collect();
+    let mut starts: HashMap<String, Vec<&Song>> = HashMap::new();
+    for s in there() {
+        starts.entry(start_of(&s.title)).or_default().push(s);
+    }
+    let (mut twins, mut hidden) = (HashSet::new(), HashSet::new());
+    for s in songs.iter().filter(|s| s.source != Source::YouTube) {
+        let twin = match known.get(&s.id) {
+            Some(k) => keys.get(k.as_str()).copied(),
+            None => starts.get(&start_of(&s.title)).and_then(|found| {
+                let same = found.iter().find(|f| same_song(&s.title, &s.artist, &f.title, &f.artist));
+                same.map(|f| f.key.as_str())
+            }),
+        };
+        if let Some(k) = twin {
+            twins.insert(s.id);
+            hidden.insert(k.to_owned());
+        }
+    }
+    songs.retain(|s| s.source != Source::YouTube || !hidden.contains(&s.key));
+    (songs, twins)
 }
 
 fn match_key(song: i64) -> String {
@@ -121,6 +150,26 @@ impl Core {
         self.likes.waiting = kept.unwrap_or_default();
     }
 
+    /// Liked Songs: those liked here and in the account, each once, and the ids of those in both.
+    pub fn liked(&self, sort: Sort) -> (Vec<Song>, HashSet<i64>) {
+        merged(self.db.songs(Filter::Liked, sort).unwrap_or_default(), &self.db.on_youtube())
+    }
+
+    /// Keeps the account's likes as they were just read, and shows them.
+    pub fn keep_account_likes(&mut self, songs: &[NewSong]) {
+        // Ones taken back here may not have reached YouTube yet.
+        let back: HashSet<i64> = self.likes.waiting.iter().filter(|w| !w.1).map(|w| w.0).collect();
+        let back_there: HashSet<String> = back.iter().filter_map(|id| self.on_youtube(*id)).collect();
+        let kept = self.keep_streams(songs);
+        let ids: Vec<i64> =
+            kept.iter().filter(|s| !back.contains(&s.id) && !back_there.contains(&s.key)).map(|s| s.id).collect();
+        if self.db.account_likes() == ids.iter().copied().collect() {
+            return;
+        }
+        _ = self.db.set_account_likes(&ids);
+        if matches!(self.view, View::Library | View::Liked) { self.refresh() } else { self.show_counts() }
+    }
+
     fn keep_waiting(&self) {
         _ = self.db.set_setting("youtube_waiting", &serde_json::to_string(&self.likes.waiting).unwrap_or_default());
     }
@@ -136,6 +185,7 @@ impl Core {
     pub fn likes_belong_to(&mut self, name: &str) {
         if self.db.setting("youtube_waiting_for").is_some_and(|n| n != name) {
             self.forget_likes();
+            _ = self.db.set_account_likes(&[]);
         }
         _ = self.db.set_setting("youtube_waiting_for", name);
     }
@@ -143,8 +193,6 @@ impl Core {
     /// Likes a song or takes the like back, here and on YouTube.
     pub fn set_like(&mut self, id: i64, liked: bool) {
         let Some(song) = self.db.song(id).filter(|s| s.liked != liked) else { return };
-        _ = self.db.set_liked(id, liked);
-        self.changed(id);
         let goes = match song.source {
             Source::YouTube => liked || self.likes.take_back,
             // Taking back means something only for a like that was sent.
@@ -153,6 +201,17 @@ impl Core {
             }
             Source::File => false,
         };
+        let goes = goes && self.account.likes && account::signed_in();
+        if !liked && !goes && self.db.account_likes().contains(&id) {
+            return self.toast("It's liked on YouTube. Turn on Take likes back too in Settings to remove it");
+        }
+        self.likes.changes += 1;
+        _ = self.db.set_liked(id, liked);
+        if !liked && goes {
+            let there = if song.source == Source::YouTube { Some(song.key.clone()) } else { self.on_youtube(id) };
+            _ = self.db.drop_account_like(&there.unwrap_or_default());
+        }
+        self.changed(id);
         if !self.account.likes || !account::signed_in() {
             return;
         }
@@ -232,7 +291,8 @@ impl Core {
     /// The liked YouTube songs, from before their likes went to the account.
     fn old_likes(&self) -> Vec<i64> {
         let liked = self.db.songs(Filter::Liked, Sort::Added).unwrap_or_default();
-        let waiting = |id| self.likes.waiting.iter().any(|w| w.0 == id);
+        let sent = self.db.account_likes();
+        let waiting = |id| sent.contains(&id) || self.likes.waiting.iter().any(|w| w.0 == id);
         // The oldest first, so the account lists them in the same order.
         liked.iter().rev().filter(|s| s.source == Source::YouTube && !waiting(s.id)).map(|s| s.id).collect()
     }
@@ -337,6 +397,40 @@ mod tests {
 
     fn found(title: &str, artist: &str, duration: i64) -> NewSong {
         NewSong { title: title.into(), artist: artist.into(), duration, ..Default::default() }
+    }
+
+    #[test]
+    fn a_song_liked_in_both_places_shows_once() {
+        let song = |id, source, key: &str, title: &str| Song {
+            id,
+            source,
+            key: key.into(),
+            title: title.into(),
+            artist: "Someone".into(),
+            album: String::new(),
+            duration: 200,
+            art: String::new(),
+            path: None,
+            downloaded: false,
+            liked: true,
+            mime: String::new(),
+        };
+        let songs = vec![
+            song(1, Source::Telegram, "1:1", "Kite"),
+            song(2, Source::YouTube, "a", "Kite (Official Audio)"),
+            song(3, Source::YouTube, "b", "Boat"),
+            song(4, Source::Telegram, "1:2", "boat"),
+            song(5, Source::Telegram, "1:3", "Sea"),
+            song(6, Source::YouTube, "c", "Sea"),
+            song(7, Source::Telegram, "1:4", "Rain"),
+            song(8, Source::YouTube, "d", "Rain (Official Video)"),
+            song(9, Source::YouTube, "e", "Rain (Live)"),
+        ];
+        // The user said Sea isn't the same song.
+        let known = HashMap::from([(1, "a".to_owned()), (5, "-".to_owned())]);
+        let (shown, twins) = merged(songs, &known);
+        assert_eq!(shown.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 4, 5, 6, 7, 9]);
+        assert_eq!(twins, HashSet::from([1, 4, 7]));
     }
 
     #[test]

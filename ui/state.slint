@@ -2,13 +2,15 @@
 
 export struct SongRow {
     id: int, title: string, artist: string, album: string, time: string, art: string, liked: bool, downloaded: bool, source: string, selected: bool,
-    mark: string, hide: bool                // YouTube can be told it isn't wanted
+    mark: string, hide: bool,               // YouTube can be told it isn't wanted
+    twin: bool                              // on YouTube too
 }
 // `icon` draws a coloured tile in place of a cover.
 export struct Card {
     id: string, params: string, title: string, subtitle: string, art: string, round: bool, icon: string,
     pinned: bool, hide: bool
 }
+export struct ListTab { name: string, count: int, on: bool }
 export struct Shelf { title: string, songs: [SongRow], cards: [Card] }
 // A large card on Home: a song when `song` isn't 0, else what `card` opens.
 export struct Pick { label: string, title: string, subtitle: string, art: string, song: int, card: Card }
@@ -49,6 +51,8 @@ export global App {
     in property <bool> list-covered;         // the page stands beside its cover, in its colour
     in property <bool> list-numbered;        // one album: numbers in place of covers
     in property <string> list-kind;          // Album, Playlist, Artist
+    in property <[ListTab]> list-tabs;       // over Liked Songs and Downloads
+    callback set-list-tab(string);
     in property <string> list-length;        // "9 songs, 24 min"
     in property <int> list-playlist: 0;      // the open playlist, or 0
     in property <string> sort: "Recently added";
@@ -70,6 +74,7 @@ export global App {
     in property <int> count-playlists;
 
     in property <SongRow> current;
+    in property <int> current-there;        // YouTube's song that it plays in place of, 0: none
     in property <bool> playing;
     in property <bool> buffering;
     in property <float> position;            // 0..1
@@ -300,7 +305,7 @@ export global App {
     in property <[MoodGroup]> mood-groups;
     in property <bool> offline;
     in property <int> selected-count;
-    in property <string> library-kind: "Albums";
+    in property <string> library-kind: "All";   // All, Albums, Playlists, Artists
     in-out property <string> library-view: "shelf"; // shelf, grid, list
     callback set-library-view(string);
     in property <bool> round-art;

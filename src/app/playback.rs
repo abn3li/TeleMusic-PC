@@ -18,6 +18,7 @@ const SKIP_FADE: Duration = Duration::from_millis(400);
 impl Core {
     /// Makes these songs the queue and plays from `start`.
     pub fn play_list(&mut self, ids: Vec<i64>, start: usize) {
+        let ids = self.own_first(ids, start);
         self.queue.set(ids, start);
         self.failures = 0;
         self.start_current();
@@ -437,7 +438,8 @@ pub fn connect(app: &App) {
         c.play_list(ids, start)
     });
     on!(app.on_play_next, |c, id| {
-        if c.queue.play_next(id as i64) {
+        let id = c.own_first(vec![id as i64], 0)[0];
+        if c.queue.play_next(id) {
             c.start_current()
         } else {
             c.show_queue();

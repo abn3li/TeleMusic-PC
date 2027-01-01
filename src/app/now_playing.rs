@@ -78,6 +78,7 @@ impl Core {
         let Some(song) = self.current.clone() else { return };
         let app = self.app();
         app.set_current(row(&song));
+        app.set_current_there(self.instead_of.get(&song.id).copied().unwrap_or_default() as i32);
         app.set_playing(true);
         app.set_buffering(true);
         self.show_queue();

@@ -31,6 +31,7 @@ pub fn row(s: &Song) -> SongRow {
         selected: false,
         mark: "".into(),
         hide: false,
+        twin: false,
         source: match s.source {
             Source::Telegram => "telegram",
             Source::YouTube => "youtube",

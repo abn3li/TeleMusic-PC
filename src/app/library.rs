@@ -88,66 +88,101 @@ impl Core {
         });
     }
 
-    pub fn show_library(&mut self) {
+    /// A tab's cards, each with how new it is and how many songs it has. Among all kinds, it says which it is.
+    fn cards_of(&self, kind: &str, among_all: bool) -> Vec<(i64, i64, Card)> {
         let count = |n: i64| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
-        self.load_yt_library();
-        // "Songs" is a list of its own.
-        let kind = match self.library_kind.as_str() {
-            k @ ("Playlists" | "Artists") => k,
-            _ => "Albums",
-        };
-        // (how new, how many songs, the card)
+        let about = |what: &str, text: String| if among_all { format!("{what} • {text}") } else { text };
         let mut cards: Vec<(i64, i64, Card)> = if kind == "Playlists" {
             let lists = self.db.playlists().unwrap_or_default().into_iter();
             lists
                 .map(|(id, name, n, art)| {
-                    let icon = if art.is_empty() { "playlist" } else { "" };
-                    (
-                        id,
-                        n,
-                        Card {
-                            id: "library-playlist".into(),
-                            params: id.to_string().into(),
-                            title: name.into(),
-                            subtitle: count(n).into(),
-                            icon: icon.into(),
-                            art: art.into(),
-                            round: false,
-                            pinned: false,
-                            hide: false,
-                        },
-                    )
+                    let card = Card {
+                        id: "library-playlist".into(),
+                        params: id.to_string().into(),
+                        title: name.into(),
+                        subtitle: about("Playlist", count(n)).into(),
+                        icon: if art.is_empty() { "playlist" } else { "" }.into(),
+                        art: art.into(),
+                        ..Card::default()
+                    };
+                    (id, n, card)
                 })
                 .collect()
         } else {
             let one = if kind == "Artists" { "artist" } else { "album" };
             let groups = self.db.groups(one).unwrap_or_default().into_iter();
             groups
-                .map(|(name, n, art, added)| {
-                    (
-                        added,
-                        n,
-                        Card {
-                            id: format!("library-{one}").into(),
-                            params: name.as_str().into(),
-                            title: name.into(),
-                            subtitle: count(n).into(),
-                            art: art.into(),
-                            round: one == "artist",
-                            pinned: false,
-                            hide: false,
-                            icon: "".into(),
-                        },
-                    )
+                .map(|(name, n, art, added, by)| {
+                    let card = Card {
+                        id: format!("library-{one}").into(),
+                        params: name.as_str().into(),
+                        title: name.into(),
+                        subtitle: match one {
+                            "artist" => about("Artist", count(n)),
+                            _ if among_all => about("Album", by),
+                            _ => count(n),
+                        }
+                        .into(),
+                        art: art.into(),
+                        round: one == "artist",
+                        ..Card::default()
+                    };
+                    (added, n, card)
                 })
                 .collect()
         };
         // The account's own come after, in the order YouTube gives them.
         cards.extend(self.yt_cards(kind).into_iter().map(|c| (0, 0, c)));
+        cards
+    }
+
+    fn sort_cards(&self, cards: &mut [(i64, i64, Card)]) {
         match self.library_sort {
             0 => cards.sort_by_key(|c| std::cmp::Reverse(c.0)),
             1 => cards.sort_by_cached_key(|c| crate::db::fold(&c.2.title)),
             _ => cards.sort_by_key(|c| std::cmp::Reverse(c.1)),
+        }
+    }
+
+    /// The lists that fill themselves.
+    fn own_lists(&self) -> [(i64, i64, Card); 3] {
+        let (_, telegram, downloads) = self.db.counts();
+        let liked = self.liked(Sort::Added).0.len() as i64;
+        let lists = [
+            ("liked", "Liked Songs", liked),
+            ("telegram", "Telegram Songs", telegram),
+            ("downloads", "Downloads", downloads),
+        ];
+        lists.map(|(id, title, n)| {
+            let card = Card {
+                id: format!("library-{id}").into(),
+                title: title.into(),
+                subtitle: if n == 1 { "1 song".into() } else { format!("{n} songs").into() },
+                icon: id.into(),
+                ..Card::default()
+            };
+            (0, n, card)
+        })
+    }
+
+    pub fn show_library(&mut self) {
+        self.load_yt_library();
+        // "Songs" is a list of its own.
+        let kind = match self.library_kind.as_str() {
+            k @ ("Albums" | "Playlists" | "Artists") => k,
+            _ => "All",
+        };
+        let all = kind == "All";
+        let mut cards = self.cards_of(if all { "Playlists" } else { kind }, all);
+        self.sort_cards(&mut cards);
+        if all {
+            let mut rest = self.cards_of("Albums", true);
+            rest.extend(self.cards_of("Artists", true));
+            self.sort_cards(&mut rest);
+            cards.extend(rest);
+        }
+        if all || kind == "Playlists" {
+            cards.splice(0..0, self.own_lists());
         }
         // Pinned ones stand first, the last one pinned before the others.
         let pins = self.pins();
@@ -161,7 +196,6 @@ impl Core {
         app.set_list_title("Library".into());
         app.set_empty_text(match (cards.is_empty(), kind) {
             (false, _) => "",
-            (_, "Playlists") => "No playlists yet. Make one here, or import one in Settings.",
             (_, "Artists") => "The artists of songs in your library appear here.",
             _ => "Albums of songs in your library appear here. Like a song, sync a Telegram chat or add a folder to begin.",
         }.into());
@@ -192,7 +226,7 @@ impl Core {
     /// Goes to a tab of the library. Tabs aren't pages, so Back leaves the library whole.
     pub fn set_library_kind(&mut self, kind: &str) {
         self.library_kind = kind.into();
-        _ = self.db.set_setting("library_kind", kind);
+        _ = self.db.set_setting("library_tab", kind);
         let view = if kind == "Songs" { View::Songs } else { View::Library };
         if self.view == view {
             return self.refresh();
@@ -208,6 +242,9 @@ impl Core {
             "library-album" => local(self, Filter::Album(&card.params)),
             "library-artist" => local(self, Filter::Artist(&card.params)),
             "library-playlist" => local(self, Filter::Playlist(card.params.parse().unwrap_or(0))),
+            "library-liked" => self.liked(Sort::Added).0,
+            "library-telegram" => local(self, Filter::Telegram),
+            "library-downloads" => local(self, Filter::Downloaded),
             _ if self.offline => return self.toast("Offline Mode is on"),
             id => {
                 let (http, id, params) = (self.http.clone(), id.to_owned(), card.params.to_string());
@@ -271,7 +308,10 @@ impl Core {
             for m in models {
                 for i in 0..m.row_count() {
                     if let Some(old) = m.row_data(i).filter(|r| r.id as i64 == id) {
-                        m.set_row_data(i, crate::SongRow { mark: old.mark, hide: old.hide, ..fresh.clone() });
+                        m.set_row_data(
+                            i,
+                            crate::SongRow { mark: old.mark, hide: old.hide, twin: old.twin, ..fresh.clone() },
+                        );
                     }
                 }
             }

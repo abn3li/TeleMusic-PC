@@ -4,7 +4,7 @@ use super::downloads::here;
 use super::rows::{card, length_of, model, row};
 use super::{Core, View, with};
 use crate::{
-    App, Playlist, Shelf, SongRow, art,
+    App, ListTab, Playlist, Shelf, SongRow, art,
     db::{self, Filter, NewSong, Song, Sort, Source},
     import,
     youtube::{self, Kind},
@@ -48,6 +48,7 @@ impl Core {
         app.set_list_art("".into());
         app.set_list_subtitle("".into());
         app.set_list_playlist(0);
+        app.set_list_tabs(model(vec![]));
         app.set_songs(model(vec![]));
         app.set_cards(model(vec![]));
         let (page, nav) = match &self.view {
@@ -99,17 +100,17 @@ impl Core {
     }
 
     pub fn show_counts(&self) {
-        let (songs, liked, telegram, downloads) = self.db.counts();
+        let (songs, telegram, downloads) = self.db.counts();
         let app = self.app();
         app.set_count_songs(songs as i32);
-        app.set_count_liked(liked as i32);
+        app.set_count_liked(self.liked(Sort::Added).0.len() as i32);
         app.set_count_telegram(telegram as i32);
         app.set_count_downloads(downloads as i32);
         let groups = |column| self.db.groups(column).map_or(0, |g| g.len());
         app.set_count_albums((groups("album") + self.yt_cards("Albums").len()) as i32);
         app.set_count_artists((groups("artist") + self.yt_cards("Artists").len()) as i32);
         let lists = self.db.playlists().unwrap_or_default();
-        app.set_count_playlists((lists.len() + self.yt_cards("Playlists").len()) as i32);
+        app.set_count_playlists((3 + lists.len() + self.yt_cards("Playlists").len()) as i32);
         app.set_playlists(model(lists.into_iter().map(|p| Playlist { id: p.0 as i32, name: p.1.into() }).collect()));
     }
 
@@ -125,6 +126,9 @@ impl Core {
             View::Telegram => {
                 ("Telegram Songs".into(), Filter::Telegram, "Sign in to Telegram in Settings and pick a chat to sync.")
             }
+            View::Downloads if self.cached_tab => {
+                ("Downloads".into(), Filter::Cached, "Songs you play are kept here, and play without internet.")
+            }
             View::Downloads => ("Downloads".into(), Filter::Downloaded, "Songs you download appear here."),
             View::Recent => ("Recently Played".into(), Filter::Recent, "Songs you play appear here."),
             View::Album(a) => (a.clone(), Filter::Album(a), ""),
@@ -137,7 +141,20 @@ impl Core {
             _ => return,
         };
         let covered = matches!(self.view, View::Album(_) | View::Artist(_) | View::Playlist(_));
-        self.all_rows = self.db.songs(filter, self.sort).unwrap_or_default();
+        let songs = self.db.songs(filter, self.sort).unwrap_or_default();
+        self.in_both.clear();
+        self.all_rows = match self.view {
+            View::Liked => self.liked_rows(),
+            View::Downloads => {
+                let other = if self.cached_tab { Filter::Downloaded } else { Filter::Cached };
+                let other = self.db.songs(other, self.sort).map_or(0, |s| s.len());
+                let (downloaded, cached) = if self.cached_tab { (other, songs.len()) } else { (songs.len(), other) };
+                let on = if self.cached_tab { "Cached" } else { "Downloaded" };
+                self.show_tabs(&[("Downloaded", downloaded), ("Cached", cached)], on);
+                songs
+            }
+            _ => songs,
+        };
         if self.offline {
             self.all_rows.retain(here);
         }
@@ -187,6 +204,46 @@ impl Core {
         self.show_rows();
     }
 
+    fn show_tabs(&self, tabs: &[(&str, usize)], on: &str) {
+        let tabs = tabs.iter().map(|(name, n)| ListTab { name: (*name).into(), count: *n as i32, on: *name == on });
+        self.app().set_list_tabs(model(tabs.collect()));
+    }
+
+    /// Liked Songs from where the page's tab says. One in both places is under both.
+    fn liked_rows(&mut self) -> Vec<Song> {
+        self.load_yt_library();
+        let (mut songs, mut twins) = self.liked(self.sort);
+        // Some are in the library from Telegram, not liked there.
+        let (own, known) = (self.own_songs(), self.db.on_youtube());
+        let there = songs.iter().filter(|s| s.source == Source::YouTube);
+        twins.extend(there.filter(|s| own.copy(s, &known).is_some()).map(|s| s.id));
+        let telegram = |s: &Song| s.source != Source::YouTube || twins.contains(&s.id);
+        let youtube = |s: &Song| s.source == Source::YouTube || twins.contains(&s.id);
+        let count = |from: &dyn Fn(&Song) -> bool| songs.iter().filter(|s| from(s)).count();
+        let tabs = [("All", songs.len()), ("Telegram", count(&telegram)), ("YouTube", count(&youtube))];
+        if !songs.is_empty() {
+            self.show_tabs(&tabs, &self.liked_from);
+        }
+        match self.liked_from.as_str() {
+            "Telegram" => songs.retain(telegram),
+            "YouTube" => songs.retain(youtube),
+            _ => {}
+        }
+        self.in_both = twins;
+        songs
+    }
+
+    fn set_list_tab(&mut self, tab: &str) {
+        if self.view == View::Downloads {
+            self.cached_tab = tab == "Cached";
+        } else {
+            self.liked_from = tab.into();
+            _ = self.db.set_setting("liked_from", tab);
+        }
+        self.select_none();
+        self.refresh();
+    }
+
     pub fn shown(&self) -> Vec<&Song> {
         let words = db::fold(&self.filter);
         self.all_rows
@@ -207,6 +264,7 @@ impl Core {
         for r in &mut rows {
             let id = r.id as i64;
             r.selected = self.selected.contains(&id);
+            r.twin = self.in_both.contains(&id);
             r.mark = match (had.contains(&id), self.new_in_chat.contains(&id)) {
                 (true, _) => "In library",
                 (_, true) if matches!(self.view, View::Chat { .. }) => "New",
@@ -215,7 +273,12 @@ impl Core {
             .into();
         }
         self.app().set_songs(model(rows));
-        self.app().set_list_length(length_of(&self.all_rows).into());
+        let mut length = length_of(&self.all_rows);
+        if self.view == View::Downloads && !length.is_empty() {
+            let size = |s: &Song| s.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
+            length += &format!(", {:.0} MB", self.all_rows.iter().map(size).sum::<u64>() as f64 / 1e6);
+        }
+        self.app().set_list_length(length.into());
     }
 
     /// Gives songs that aren't in the library a place in the database, so they can be played.
@@ -489,6 +552,7 @@ pub fn connect(app: &App) {
         };
         c.open(view)
     });
+    on!(app.on_set_list_tab, |c, tab| c.set_list_tab(&tab));
     on!(app.on_back, |c| c.go_back());
     on!(app.on_open_card, |c, card| {
         let view = match card.id.as_str() {

@@ -23,7 +23,7 @@ impl Core {
         let mut artists = self.db.groups("artist").unwrap_or_default();
         artists.retain(|a| a.0 != "Unknown artist");
         artists.sort_by_key(|a| std::cmp::Reverse(a.1));
-        let artists = artists.into_iter().take(12).map(|(name, n, art, _)| Card {
+        let artists = artists.into_iter().take(12).map(|(name, n, art, ..)| Card {
             id: "library-artist".into(),
             params: name.as_str().into(),
             title: name.into(),

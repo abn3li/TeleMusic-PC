@@ -494,6 +494,7 @@ impl Core {
         {
             self.app().set_yt_error(format!("The saved sign-in couldn't be deleted: {e}").into());
         }
+        _ = self.db.set_account_likes(&[]);
         self.account_changed();
     }
 
@@ -602,6 +603,7 @@ impl Core {
             return;
         }
         self.account.asked = Some(Instant::now());
+        self.load_yt_likes();
         let (http, turn) = (self.http.clone(), self.account.turn);
         self.spawn(async move { youtube::library(&http).await }, move |c, r| {
             if let (Ok(library), true) = (r, c.account.turn == turn) {
@@ -621,7 +623,23 @@ impl Core {
             "Albums" => &l.albums,
             _ => &l.artists,
         };
-        if self.offline || !self.account.shown { vec![] } else { cards.iter().cloned().map(card).collect() }
+        // The account's Liked Music is in Liked Songs.
+        let cards = cards.iter().filter(|c| c.id != "VLLM" && !self.offline && self.account.shown);
+        cards.cloned().map(card).collect()
+    }
+
+    /// Reads the account's likes, which show in Liked Songs beside the app's own.
+    fn load_yt_likes(&mut self) {
+        if !self.account.shown {
+            return;
+        }
+        let (http, turn, changes) = (self.http.clone(), self.account.turn, self.likes.changes);
+        self.spawn(async move { youtube::liked(&http).await }, move |c, r| {
+            // What was read before a like changed here is old already.
+            if let (Ok(songs), true) = (r, c.account.turn == turn && c.account.shown && c.likes.changes == changes) {
+                c.keep_account_likes(&songs);
+            }
+        });
     }
 
     fn show_yt_playlists(&self) {
@@ -806,6 +824,8 @@ pub fn connect(ui: &crate::MainWindow) {
         with(|c| {
             c.account.shown = on;
             c.keep("youtube_library", on);
+            _ = c.db.set_account_likes(&[]);
+            c.account.asked = None;
             c.app().set_yt_shown(on);
             c.show_counts();
         });

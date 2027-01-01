@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{
         Mutex,
@@ -387,6 +387,22 @@ async fn kept(http: &reqwest::Client, id: &str) -> Result<Vec<Card>> {
             Ok(next) => r = next,
             Err(_) => break,
         }
+    }
+    Ok(out)
+}
+
+/// Every song the account likes, the last liked first. All of them or none: a part would look like likes taken back.
+pub async fn liked(http: &reqwest::Client) -> Result<Vec<NewSong>> {
+    let mut r = post_mine(http, "browse", json!({"browseId": "VLLM"})).await?;
+    if page_of(&r).title.is_empty() {
+        bail!("YouTube didn't show the liked songs");
+    }
+    let (mut out, mut seen) = (vec![], HashSet::new());
+    for _ in 0..100 {
+        let before = seen.len();
+        out.extend(songs_in(&r).into_iter().filter(|s| seen.insert(s.key.clone())));
+        let Some(token) = continuation(&r).filter(|_| seen.len() > before) else { break };
+        r = post_mine(http, "browse", json!({"continuation": token})).await?;
     }
     Ok(out)
 }

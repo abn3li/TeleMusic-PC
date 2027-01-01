@@ -3,6 +3,7 @@ use crate::sound::Loudness;
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,15 +73,20 @@ pub enum Filter<'a> {
     Liked,
     Telegram,
     Downloaded,
+    /// Kept as they played, the last played first.
+    Cached,
     Recent,
     Album(&'a str),
     Artist(&'a str),
     Playlist(i64),
 }
 
+/// An album or artist: its name, how many songs, a cover, when its last song was added, and whose it is.
+pub type Group = (String, i64, String, i64, String);
+
 pub struct Db(pub(crate) Connection);
 
-const COLS: &str = "s.id,s.source,s.key,s.title,s.artist,s.album,s.duration,s.art,s.path,s.downloaded,s.liked,s.mime";
+const COLS: &str = "s.id,s.source,s.key,s.title,s.artist,s.album,s.duration,s.art,s.path,s.downloaded,(s.liked OR s.id IN (SELECT song FROM account_likes)),s.mime";
 
 fn song(r: &Row) -> rusqlite::Result<Song> {
     Ok(Song {
@@ -135,6 +141,8 @@ impl Db {
             CREATE TABLE IF NOT EXISTS loudness(
               song INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
               lufs REAL NOT NULL, peak REAL NOT NULL, seconds INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS account_likes(
+              song INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
         )?;
         // Libraries from before playlists had covers of their own.
@@ -198,9 +206,14 @@ impl Db {
         let all = |cond: &str| format!("SELECT {COLS} FROM songs s WHERE {cond} ORDER BY {order}");
         match filter {
             Filter::All => run(all("s.in_library=1"), &[]),
-            Filter::Liked => run(all("s.liked=1"), &[]),
+            Filter::Liked => run(all("(s.liked=1 OR s.id IN (SELECT song FROM account_likes))"), &[]),
             Filter::Telegram => run(all("s.in_library=1 AND s.source='tg'"), &[]),
             Filter::Downloaded => run(all("s.downloaded=1"), &[]),
+            Filter::Cached => {
+                let kept = "s.path IS NOT NULL AND s.downloaded=0 AND s.source<>'file'";
+                let order = if sort == Sort::Added { "s.last_played DESC" } else { order };
+                run(format!("SELECT {COLS} FROM songs s WHERE {kept} ORDER BY {order}"), &[])
+            }
             Filter::Recent => run(
                 format!("SELECT {COLS} FROM songs s WHERE s.last_played>0 ORDER BY s.last_played DESC LIMIT 50"),
                 &[],
@@ -216,26 +229,28 @@ impl Db {
         }
     }
 
-    /// (name, songs, a cover, when its last song was added) for each album or artist in the library.
-    pub fn groups(&self, column: &str) -> Result<Vec<(String, i64, String, i64)>> {
+    /// Each album or artist in the library.
+    pub fn groups(&self, column: &str) -> Result<Vec<Group>> {
         let column = if column == "album" { "album" } else { "artist" };
         let sql = format!(
-            "SELECT {column}, COUNT(*), MAX(art), MAX(added_at) FROM songs WHERE in_library=1 AND {column}<>'' GROUP BY {column} ORDER BY {column} COLLATE NOCASE"
+            "SELECT {column}, COUNT(*), MAX(art), MAX(added_at),
+             CASE WHEN MIN(artist)=MAX(artist) THEN MIN(artist) ELSE 'Various Artists' END FROM songs WHERE in_library=1 AND {column}<>'' GROUP BY {column} ORDER BY {column} COLLATE NOCASE"
         );
         Ok(self
             .0
             .prepare(&sql)?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn counts(&self) -> (i64, i64, i64, i64) {
+    /// How many songs are in the library, from Telegram, and downloaded.
+    pub fn counts(&self) -> (i64, i64, i64) {
         self.0
             .query_row(
-                "SELECT COALESCE(SUM(in_library),0), COALESCE(SUM(liked),0),
+                "SELECT COALESCE(SUM(in_library),0),
                  COALESCE(SUM(in_library=1 AND source='tg'),0), COALESCE(SUM(downloaded),0) FROM songs",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap_or_default()
     }
@@ -243,6 +258,47 @@ impl Db {
     pub fn set_liked(&self, id: i64, liked: bool) -> Result<()> {
         self.0.execute("UPDATE songs SET liked=?2, in_library=MAX(in_library,?2) WHERE id=?1", params![id, liked])?;
         Ok(())
+    }
+
+    /// The songs liked in the YouTube account, by their ids, in place of those known before.
+    pub fn set_account_likes(&self, songs: &[i64]) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        self.0.execute("DELETE FROM account_likes", [])?;
+        let mut add = self.0.prepare("INSERT OR IGNORE INTO account_likes VALUES(?1)")?;
+        for id in songs {
+            add.execute([id])?;
+        }
+        drop(add);
+        Ok(tx.commit()?)
+    }
+
+    pub fn account_likes(&self) -> HashSet<i64> {
+        let read = || -> rusqlite::Result<_> {
+            self.0.prepare("SELECT song FROM account_likes")?.query_map([], |r| r.get(0))?.collect()
+        };
+        read().unwrap_or_default()
+    }
+
+    /// The YouTube song with this key is no longer one of the account's likes.
+    pub fn drop_account_like(&self, key: &str) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM account_likes WHERE song IN (SELECT id FROM songs WHERE source='yt' AND key=?1)",
+            [key],
+        )?;
+        Ok(())
+    }
+
+    /// Which song of YouTube's each song here was found to be; "-": none.
+    pub fn on_youtube(&self) -> HashMap<i64, String> {
+        let read = || -> rusqlite::Result<_> {
+            self.0
+                .prepare(
+                    "SELECT CAST(substr(k,12) AS INTEGER), v FROM settings WHERE k LIKE 'on!_youtube:%' ESCAPE '!'",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        };
+        read().unwrap_or_default()
     }
 
     pub fn add_to_library(&self, id: i64) -> Result<()> {
@@ -313,6 +369,7 @@ impl Db {
     pub fn forget_unplayed_streams(&self) -> Result<()> {
         self.0.execute(
             "DELETE FROM songs WHERE in_library=0 AND liked=0 AND last_played=0 AND path IS NULL
+             AND id NOT IN (SELECT song FROM account_likes)
              AND id NOT IN (SELECT value FROM json_each((SELECT v FROM settings WHERE k='queue'), '$.ids'))",
             [],
         )?;

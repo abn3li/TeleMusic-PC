@@ -4,7 +4,7 @@ import { Deep, Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Field, Icon, Pill, Round } from "parts.slint";
 import { Home, Shelves } from "home.slint";
-import { CardGrid, CardList, CoverBack, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs } from "library.slint";
+import { CardGrid, CardList, CoverBack, CoverPage, Header, LibraryHead, RecentSearches, Selection, ShelfView, Songs, Tab } from "library.slint";
 import { CoverDialog, LyricsDialog, OldLikesDialog,
     AddonDialog, CrashDialog, EditDialog, InfoDialog, PlaylistDialog, RenameDialog, SameDialog, ShareDialog, UpdateDialog, WelcomeDialog, YouTubeDeleteDialog
 } from "dialogs.slint";
@@ -173,8 +173,9 @@ export component MainWindow inherits Window {
             private property <bool> rows: App.search-kind == "Songs" || App.search-kind == "My Library";
             // Tells apart the pages that belong beside a cover once they have arrived.
             private property <bool> beside: App.page == "list" && App.list-covered;
+            private property <bool> tabs: App.page == "list" && App.list-tabs.length > 0;
             private property <bool> blank: App.page == "search" && App.query == "" && App.recent-searches.length > 0;
-            private property <length> head: self.library ? 162px : App.page == "search" ? 160px : 100px;
+            private property <length> head: self.library || self.tabs ? 162px : App.page == "search" ? 160px : 100px;
             private property <length> tall: self.height - self.head;
             if App.page == "home": Home { x: 0; y: 0; width: 100%; height: 100%; }
             if main.beside: CoverPage { x: 0; y: 0; width: 100%; height: 100%; }
@@ -227,6 +228,13 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+            if main.tabs: HorizontalLayout {
+                x: 24px; y: 106px; height: 44px; spacing: 30px; alignment: start;
+                for t in App.list-tabs: Tab {
+                    text: t.name; count: t.count; on: t.on;
+                    clicked => { App.set-list-tab(t.name); }
+                }
+            }
             if App.page == "search": HorizontalLayout {
                 x: 24px; y: 104px; height: 40px; spacing: 8px; alignment: start;
                 for k in ["Songs", "Albums", "Artists", "Playlists", "My Library"]: Pill {
@@ -242,7 +250,7 @@ export component MainWindow inherits Window {
                     width: 100%; height: 100%;
                 }
                 if main.library && App.page == "grid" && App.library-view == "shelf" && App.cards.length > 0: ShelfView {
-                    width: 100%; height: 100%; cards: App.cards; at: 3;
+                    width: 100%; height: 100%; cards: App.cards;
                 }
                 if main.library && App.page == "grid" && App.library-view == "list": CardList {
                     y: 0; width: 100%; height: parent.height - App.foot + 16px; cards: App.cards;

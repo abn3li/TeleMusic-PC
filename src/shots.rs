@@ -97,7 +97,6 @@ fn stops(tour: &str) -> Vec<Stop> {
             (13, "home", |c| c.open(View::Discover)),
             (12, "discover", |c| {
                 let mood = c.app().get_moods().row_data(3);
-                c.app().invoke_set_library_kind("All".into());
                 if let Some(m) = mood {
                     c.open(View::Page { id: crate::youtube::MOOD_PAGE.into(), params: m.params.into() });
                 }
@@ -359,6 +358,23 @@ fn stops(tour: &str) -> Vec<Stop> {
             (4, "p-small-home", |c| c.open(View::Playlist(1))),
             (4, "p-small-playlist", |_| ()),
         ],
+        // Songs the library has a copy of: it plays, and both marks show.
+        "own" => vec![
+            (1, "", |c| {
+                c.player.set_volume(0.0);
+                c.open(View::Liked)
+            }),
+            (3, "own-liked", |c| {
+                let songs = c.db.songs(Filter::Liked, Sort::Added).unwrap();
+                let chosen =
+                    songs.iter().find(|s| s.source == crate::db::Source::YouTube && s.title == "Glimpse of Us");
+                println!("chose {:?}", chosen.map(|s| (s.id, s.source)));
+                c.play_list(vec![chosen.unwrap().id], 0);
+                println!("plays {:?}", c.current.as_ref().map(|s| (s.id, s.source)));
+            }),
+            (4, "own-plays", |c| call(c, |a| a.invoke_set_list_tab("Telegram".into()))),
+            (2, "own-telegram", |_| {}),
+        ],
         "design" => vec![
             (1, "", |c| {
                 if let Ok(t) = std::env::var("TELEMUSIC_THEME") {
@@ -385,6 +401,22 @@ fn stops(tour: &str) -> Vec<Stop> {
             }),
             (2, "player-vinyl", |c| {
                 c.app().set_vinyl(false);
+                c.library_kind = "All".into();
+                c.app().set_library_view("shelf".into());
+                c.open(View::Library);
+            }),
+            (4, "library-all-shelf", |c| c.app().set_library_view("grid".into())),
+            (4, "library-all", |c| c.app().set_library_view("list".into())),
+            (2, "library-all-list", |c| {
+                c.app().set_library_view("shelf".into());
+                c.cached_tab = false;
+                c.open(View::Downloads);
+            }),
+            (2, "downloads", |c| {
+                c.cached_tab = true;
+                c.show();
+            }),
+            (2, "downloads-cached", |c| {
                 c.library_kind = "Albums".into();
                 c.open(View::Library);
             }),
@@ -400,7 +432,14 @@ fn stops(tour: &str) -> Vec<Stop> {
                 c.show_library()
             }),
             (5, "library-artists", |c| c.open(View::Songs)),
-            (3, "library-songs", |c| c.open(View::Liked)),
+            (3, "library-songs", |c| {
+                // As if the account liked some of them.
+                let songs = c.db.songs(Filter::All, Sort::Added).unwrap();
+                let some: Vec<i64> =
+                    songs.iter().filter(|s| s.source == crate::db::Source::YouTube).map(|s| s.id).collect();
+                _ = c.db.set_account_likes(&some[some.len() / 2..]);
+                c.open(View::Liked)
+            }),
             (2, "liked", |c| {
                 let ids: Vec<i64> = c.shown().iter().take(2).map(|s| s.id).collect();
                 ids.into_iter().for_each(|id| c.select(id));
@@ -1117,7 +1156,7 @@ fn answer(dir: &Path) {
             a.get_queue().iter().take(6).map(|s| s.id).collect::<Vec<_>>(),
             a.get_turned_to().as_str(),
             c.db.setting("youtube_waiting").unwrap_or_default(),
-            c.db.counts().1,
+            c.liked(Sort::Added).0.len(),
             c.output
         );
         _ = std::fs::write(dir.join(format!("{name}.txt")), state);
