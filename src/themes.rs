@@ -22,13 +22,14 @@ pub struct Look {
     made: Option<(Rgb, Rgb)>,
 }
 
-pub const FIRST: &str = "mocha";
+pub const FIRST: &str = "black";
 const COVER: &str = "cover";
 const RADIUS: i32 = 14;
 
-/// Colours as published by each project. All are MIT licensed, Tokyo Night Apache 2.0.
+/// Black is ours, in the phone app's colours. The others are as published by each project. All are MIT licensed, Tokyo Night Apache 2.0.
 /// Dracula's quieter text is ours: its own, a purple, is an accent here.
 const BUILT_IN: &str = "\
+black|Black|000000 000000 303034 46464c f5f5f7 b0b0b2|e64366 b38cff ff5c5c ff9f45 ffd35c 3ddc97 4fd6e0 4aa3ff\n\
 mocha|Catppuccin Mocha|11111b 1e1e2e 313244 45475a cdd6f4 a6adc8|cba6f7 f5c2e7 f38ba8 fab387 f9e2af a6e3a1 94e2d5 89b4fa\n\
 macchiato|Catppuccin Macchiato|181926 24273a 363a4f 494d64 cad3f5 a5adcb|c6a0f6 f5bde6 ed8796 f5a97f eed49f a6da95 8bd5ca 8aadf4\n\
 frappe|Catppuccin Frappé|232634 303446 414559 51576d c6d0f5 a5adce|ca9ee6 f4b8e4 e78284 ef9f76 e5c890 a6d189 81c8be 8caaee\n\
@@ -252,6 +253,8 @@ pub struct Looks {
     accents: HashMap<String, usize>,
     radius: i32,
     follow: bool,
+    /// The theme Windows's last turn between light and dark put away.
+    before: String,
 }
 
 impl Looks {
@@ -270,6 +273,7 @@ impl Looks {
             accents: serde_json::from_str(&read("accents")).unwrap_or_default(),
             radius: read("corners").parse().unwrap_or(RADIUS).clamp(0, 26),
             follow: saved == "system" || read("follow_windows") == "1",
+            before: read("theme_before"),
         };
         if looks.now != COVER && looks.find(&looks.now).is_none() {
             looks.now = FIRST.into();
@@ -279,6 +283,24 @@ impl Looks {
 
     fn find(&self, id: &str) -> Option<&Look> {
         self.all.iter().chain(&self.own).find(|l| l.id == id)
+    }
+
+    /// The theme to go to when Windows turns dark or light, if this one isn't already.
+    fn other_side(&self, dark: bool) -> Option<String> {
+        let is = |l: &Look| tokens(l, 0).dark == dark;
+        if is(self.find(&self.now)?) {
+            return None;
+        }
+        // Back to the one it came from, or else this theme's other side.
+        if let Some(l) = self.find(&self.before).filter(|l| is(l)) {
+            return Some(l.id.clone());
+        }
+        let other = SIDES.iter().find_map(|(d, l)| match self.now.as_str() {
+            now if now == *d => Some(*l),
+            now if now == *l => Some(*d),
+            _ => None,
+        });
+        Some(other.unwrap_or(if dark { FIRST } else { "latte" }).into())
     }
 
     pub fn show(&self, ui: &MainWindow) {
@@ -350,6 +372,7 @@ impl Core {
             ("accents", serde_json::to_string(&l.accents).unwrap_or_default()),
             ("corners", l.radius.to_string()),
             ("follow_windows", flag.into()),
+            ("theme_before", l.before.clone()),
             ("own_themes", serde_json::to_string(&l.own).unwrap_or_default()),
         ] {
             _ = self.db.set_setting(k, &v);
@@ -380,21 +403,9 @@ impl Core {
         if !self.looks.follow {
             return;
         }
-        let now = self.looks.now.as_str();
-        let Some(look) = self.looks.find(now) else { return };
-        if tokens(look, 0).dark == dark {
-            return;
+        if let Some(other) = self.looks.other_side(dark) {
+            self.change_looks(|l| l.before = std::mem::replace(&mut l.now, other));
         }
-        let other = SIDES.iter().find_map(|(d, l)| {
-            if *d == now {
-                Some(*l)
-            } else if *l == now {
-                Some(*d)
-            } else {
-                None
-            }
-        });
-        self.pick_theme(other.unwrap_or(if dark { FIRST } else { "latte" }));
     }
 
     pub fn theme_add(&mut self, text: &str) {
@@ -493,7 +504,8 @@ mod tests {
     #[test]
     fn every_theme_can_be_read() {
         let all = built_in();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
+        assert_eq!(all[0].id, FIRST);
         all.iter().for_each(check);
         for (d, l) in SIDES {
             let side = |id: &str| tokens(all.iter().find(|t| t.id == id).unwrap(), 0).dark;
@@ -533,6 +545,23 @@ mod tests {
         let json = serde_json::json!({"name": "One", "palette": (0..16).map(|i| (format!("base0{i:X}"), format!("#{:06x}", i * 0x101010))).collect::<HashMap<_, _>>()}).to_string();
         let l = read("a".into(), &json).unwrap().0;
         assert_eq!((l.name.as_str(), l.base[4]), ("One", 0x505050));
+    }
+
+    #[test]
+    fn follows_windows_there_and_back() {
+        let with =
+            |v: &'static [(&str, &str)]| Looks::open(move |k| v.iter().find(|x| x.0 == k).map(|x| x.1.to_owned()));
+        let mut l = with(&[("follow_windows", "1")]);
+        assert_eq!(l.other_side(true), None);
+        for dark in ["black", "mocha", "gruvbox", "nord"] {
+            (l.now, l.before) = (dark.into(), String::new());
+            let light = l.other_side(false).unwrap();
+            assert_eq!(light, if dark == "gruvbox" { "gruvbox-light" } else { "latte" });
+            l.before = std::mem::replace(&mut l.now, light);
+            assert_eq!(l.other_side(true).as_deref(), Some(dark));
+        }
+        let l = with(&[("theme", "gruvbox-light"), ("theme_before", "own-gone")]);
+        assert_eq!(l.other_side(true).as_deref(), Some("gruvbox"));
     }
 
     #[test]

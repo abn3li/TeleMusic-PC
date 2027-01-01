@@ -48,7 +48,7 @@ The desktop version of [TeleMusic for Android](https://github.com/abn3li/TeleMus
 - **Crossfade**, Volume Normalization, and Signal Path to show what happens to the sound.
 
 ### Look
-- **13 open source themes**, one that follows the cover, and your own from two colours or any Base16 file.
+- **Black**, 13 open source themes, one that follows the cover, and your own from two colours or any Base16 file.
 - **Library** as a shelf of spines, a grid or a list.
 
 <p align="center">
